@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "tsc --noEmit",
+    "build": "esbuild src/recharts-entry.tsx --bundle --outfile=public/recharts-metalcharts.js --minify --format=iife --define:process.env.NODE_ENV='\"production\"' && tsc --noEmit",
     "lint": "tsc --noEmit",
     "start": "node server.ts"
   },
@@ -13,10 +13,15 @@
     "@types/express": "^5.0.6",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "cytoscape": "^3.35.0",
     "express": "^5.3.0",
     "js-yaml": "^5.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "ws": "^8.23.1"

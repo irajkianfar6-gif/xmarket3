@@ -57,6 +57,7 @@ html[data-skin=atlas] #termbar{background:#12302a;border-bottom-color:#2c5a4c}
 @keyframes tape{from{transform:translateX(0)}to{transform:translateX(-100%)}}
 .tk{display:inline-block;margin-right:22px;cursor:pointer}.tk b{color:#ffb547;margin-right:6px}.tk .v{color:#f3efe4}.tk .c{margin-left:6px}
 .up{color:var(--up)!important}.dn{color:var(--dn)!important}.flat{color:var(--muted)!important}
+.trend-arr{display:inline-flex;align-items:center;font-size:11px;line-height:1;margin-inline-start:5px;vertical-align:middle}
 #simBanner{background:repeating-linear-gradient(45deg,#2a0f3d,#2a0f3d 12px,#1d0a2b 12px,#1d0a2b 24px);color:#e7d2ff;text-align:center;font-size:12px;padding:3px}
 
 /* tabs */
@@ -166,6 +167,8 @@ mark{background:#ff9f1c44;color:inherit;padding:0 2px;border-radius:2px}
 <article class="panel t-panel" id="weiPanel"><div class="t-head"><b>WEI ⟩ مانیتور بازار</b><div class="t-tools"><span id="grpChips"></span><input id="weiQ" type="search" placeholder="فیلتر نماد / تیکر…" aria-label="فیلتر مانیتور"><button id="weiCsv" title="خروجی CSV از تابلوی فعلی">CSV</button></div></div><div class="t-scroll" id="weiWrap"><table class="t-table" id="weiTable"></table></div><div class="t-note" id="weiNote"></div></article>
 <article class="panel t-panel" id="gpPanel"><div class="t-head"><b id="gpTitle">GP ⟩</b><div class="t-tools"><select id="gpSel" aria-label="نماد نمودار"></select><span id="gpRanges" class="t-ranges"></span><label><input type="checkbox" id="gpMA20">MA20</label><label><input type="checkbox" id="gpMA50">MA50</label><select id="gpCmp" aria-label="سری مقایسه"></select></div></div><div id="gpChart" class="t-chart"></div><div id="gpStats" class="t-kv"></div><div class="t-foot"><button id="gpDetail">منشأ، کیفیت و ورود دستی</button><button id="gpMap">نمایش در شبکهٔ روابط</button><button id="gpAlert">＋ هشدار روی این نماد</button><button id="gpLab">انتقال تاریخچه به همبستگی</button></div></article>
 </div>
+<article class="panel t-panel" id="mcRechartsPanel" style="margin:12px 0"><div id="mcRechartsRoot"></div></article>
+<article class="panel t-panel" id="mcFxCorrelationPanel" style="margin:12px 0"><div id="mcFxRechartsRoot"></div></article>
 <div class="lv-grid3">
 <article class="panel t-panel"><div class="t-head"><b>SIG ⟩ سیگنال زندهٔ رجیستر</b><span id="sigCount" class="t-badge"></span></div><div class="t-scroll short" id="sigList"></div></article>
 <article class="panel t-panel"><div class="t-head"><b>ALRT ⟩ آخرین هشدارها</b><div class="t-tools"><button id="ackAll">تأیید همه</button><button data-go="alerts">قواعد</button></div></div><div class="t-scroll short" id="alertMini"></div></article>
@@ -959,7 +962,7 @@ document.addEventListener('DOMContentLoaded', function () {
   window.addEventListener('beforeunload', () => { if (phDirty) { LS.set('alx.hist.v2', PH); LS.set('alx.last.v2', LAST); } });
 
   // ---------- change pipeline (rAF throttled)
-  const dirty = new Set(); let raf = 0; const lastVals = {};
+  const dirty = new Set(); let raf = 0; const lastVals = {}; const pollTrend = {};
   const kick = () => { if (!raf) raf = requestAnimationFrame(flush); };
   S.on((id) => { dirty.add(id); kick(); });
   function feed(q) { const r = S.ingest(q); if (r.ok) persistQuote(q.id, S.q[q.id].best); return r; }
@@ -1046,7 +1049,7 @@ document.addEventListener('DOMContentLoaded', function () {
   function gwClose() { GW.manualClose = true; clearTimeout(GW.timer); if (GW.ws) GW.ws.close(); }
   function gwSend(o) { if (GW.ws && GW.ws.readyState === 1) { GW.ws.send(JSON.stringify(o)); return true; } return false; }
   setInterval(() => { gwSend({type:'ping', t:Date.now()}); }, 15000);
-  function gwQuote(q) { if (!q || !q.id) return; if (!M[q.id] || A.isDerived(q.id)) { S.note('warn', 'شناسهٔ ناشناخته از Gateway: ' + q.id); return; } feed(Object.assign({src:'GATEWAY'}, q)); }
+  function gwQuote(q) { if (!q || !q.id) return; if (!M[q.id] || A.isDerived(q.id)) { S.note('warn', 'شناسهٔ ناشناخته از Gateway: ' + q.id); return; } feed(Object.assign({src:'GATEWAY'}, q)); if (q.id === 'LME_3M' && String(q.src || '').toUpperCase().startsWith('METALCHARTS')) { window.dispatchEvent(new CustomEvent('alx-metalcharts-tick', { detail: q })); } }
   function gwHandle(m) {
     switch (m.type) {
       case 'hello': S.note('info', 'Gateway ' + (m.version || '') + ' متصل شد'); if (m.adapters) gwStatus(m.adapters); break;
@@ -1138,7 +1141,14 @@ document.addEventListener('DOMContentLoaded', function () {
     const tr = document.querySelector(`#weiTable tr[data-row="${id}"]`); if (!tr) return;
     const m = M[id], r = S.q[id], v = S.value(id), [c, p] = chgOf(id), st = S.status(id), cell = k => tr.querySelector(`[data-c="${k}"]`);
     const prev = lastVals[id]; lastVals[id] = v;
-    const vc = cell('v'); vc.textContent = f(v, m.dp);
+    if (!init && Number.isFinite(prev) && Number.isFinite(v)) {
+      if (v > prev) pollTrend[id] = 'up';
+      else if (v < prev) pollTrend[id] = 'dn';
+      else if (!pollTrend[id]) pollTrend[id] = 'flat';
+    }
+    const vc = cell('v');
+    const rowArr = pollTrend[id] === 'up' ? '<span class="trend-arr up" title="روند صعودی نسبت به پایش قبلی" aria-label="صعودی">▲</span>' : pollTrend[id] === 'dn' ? '<span class="trend-arr dn" title="روند نزولی نسبت به پایش قبلی" aria-label="نزولی">▼</span>' : '';
+    vc.innerHTML = `${H(f(v, m.dp))}${rowArr}`;
     if (!init && Number.isFinite(prev) && Number.isFinite(v) && prev !== v) { vc.classList.remove('flash-up', 'flash-dn'); void vc.offsetWidth; vc.classList.add(v > prev ? 'flash-up' : 'flash-dn'); }
     cell('c').innerHTML = `<span class="${cls(c)}">${fs(c, m.dp)}</span>`; cell('p').innerHTML = `<span class="${cls(p)}">${fs(p, 2, '%')}</span>`;
     const w = S.changeOver(id, 7), mo = S.changeOver(id, 30), y = S.ytd(id);
@@ -1260,7 +1270,7 @@ document.addEventListener('DOMContentLoaded', function () {
   function renderStats() {
     if (statsT) return; statsT = setTimeout(() => {
       statsT = 0; const el = $('stats'); if (!el) return; el.style.gridTemplateColumns = 'repeat(auto-fill,minmax(178px,1fr))';
-      el.innerHTML = STATS.map(([id, col]) => { const m = M[id], v = S.value(id), [, p] = chgOf(id), st = S.status(id); return `<button class="stat" style="--c:${col}" data-inst="${id}" title="${H(m.label)}"><b>${H(m.short)} · ${H(m.label)}</b><strong><bdi dir="ltr" class="num">${f(v, m.dp)}</bdi></strong><small><span class="${cls(p)}">${fs(p, 2, '%')}</span> · <span class="st st-${st.code}">${st.code}</span> · ${H(m.unit)} · ${tsTxt(S.ts(id))}</small></button>`; }).join('');
+      el.innerHTML = STATS.map(([id, col]) => { const m = M[id], v = S.value(id), [c, p] = chgOf(id), st = S.status(id); const dir = pollTrend[id] || (Number.isFinite(c) && c !== 0 ? (c > 0 ? 'up' : 'dn') : 'flat'); const dirTitle = pollTrend[id] ? (dir === 'up' ? 'روند صعودی نسبت به پایش قبلی' : dir === 'dn' ? 'روند نزولی نسبت به پایش قبلی' : 'بدون تغییر نسبت به پایش قبلی') : 'تغییر نسبت به بسته‌شدن قبلی'; const arr = dir === 'up' ? `<span class="trend-arr up" title="${dirTitle}" aria-label="روند صعودی">▲</span>` : dir === 'dn' ? `<span class="trend-arr dn" title="${dirTitle}" aria-label="روند نزولی">▼</span>` : `<span class="trend-arr flat" title="${dirTitle}" aria-label="ثابت">•</span>`; return `<button class="stat" style="--c:${col}" data-inst="${id}" title="${H(m.label)}"><b>${H(m.short)} · ${H(m.label)}</b><strong><bdi dir="ltr" class="num">${f(v, m.dp)}</bdi>${arr}</strong><small><span class="${cls(p)}">${fs(p, 2, '%')}</span> · <span class="st st-${st.code}">${st.code}</span> · ${H(m.unit)} · ${tsTxt(S.ts(id))}</small></button>`; }).join('');
     }, 250);
   }
 
@@ -1501,7 +1511,7 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   // ---------- Skin
-  function applySkin() { document.documentElement.dataset.skin = CFG.skin; if (CFG.skin === 'terminal' && typeof window.setAtlasAppearance === 'function' && document.documentElement.dataset.theme !== 'dark') window.setAtlasAppearance('dark'); try { if (typeof graphStyles === 'function') graphStyles(); } catch (e) { /* graph hidden */ } if (window.ALX_LIVEGRAPH) window.ALX_LIVEGRAPH.onTheme(); }
+  function applySkin() { document.documentElement.dataset.skin = CFG.skin; if (CFG.skin === 'terminal' && typeof window.setAtlasAppearance === 'function' && document.documentElement.dataset.theme !== 'dark') window.setAtlasAppearance('dark'); try { if (typeof graphStyles === 'function') graphStyles(); } catch (e) { /* graph hidden */ } if (window.ALX_LIVEGRAPH) window.ALX_LIVEGRAPH.onTheme(); window.dispatchEvent(new Event('alx-theme-change')); }
 
   // ---------- Events wiring
   document.addEventListener('click', e => {
@@ -1586,7 +1596,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // ---------- Boot
   function boot() {
-    const prevTheme = window.onAtlasTheme; window.onAtlasTheme = function (th, mode) { if (th === 'light' && CFG.skin === 'terminal') { CFG.skin = 'atlas'; saveCfg(); document.documentElement.dataset.skin = 'atlas'; $('skinSel').value = 'atlas'; } if (typeof prevTheme === 'function') prevTheme(th, mode); if (window.ALX_LIVEGRAPH) window.ALX_LIVEGRAPH.onTheme(); };
+    const prevTheme = window.onAtlasTheme; window.onAtlasTheme = function (th, mode) { if (th === 'light' && CFG.skin === 'terminal') { CFG.skin = 'atlas'; saveCfg(); document.documentElement.dataset.skin = 'atlas'; $('skinSel').value = 'atlas'; } if (typeof prevTheme === 'function') prevTheme(th, mode); if (window.ALX_LIVEGRAPH) window.ALX_LIVEGRAPH.onTheme(); window.dispatchEvent(new Event('alx-theme-change')); };
     applySkin(); buildTape(); buildWEI(); buildGPControls(); wire(); renderStats(); renderLights(); renderClocks(); renderSrcLinks(); fixLabels();
     Object.keys(S.q).forEach(patchNode); evalSignals();
     setInterval(renderClocks, 20e3); setInterval(() => { if (visiblePane() === 'alerts') renderSessions(); }, 30e3);
@@ -1722,4 +1732,4 @@ async function saveWithFont(blob){if(blob.size>1000000||blob.size<2000)throw Err
 $('fontSave').onclick=async()=>{try{fStatus.textContent='در حال دریافت قلم؛ اطلاعات بازار ارسال نمی‌شود…';let r=await fetch(fontURL,{credentials:'omit',referrerPolicy:'no-referrer'});if(!r.ok)throw Error('خطا در دریافت قلم');await saveWithFont(await r.blob())}catch(e){fStatus.textContent='امکان ساخت نسخهٔ توکار نبود: '+e.message+' • فایل رسمی Vazirmatn[wght].woff2 را انتخاب کنید.'}};$('fontPick').onchange=async(e)=>{try{let f=e.target.files[0];if(f)await saveWithFont(f)}catch(x){fStatus.textContent=x.message}};
 
 window.onAtlasTheme=function(th,m){$('themeMode').value=m;graphStyles();applyCam()};$('themeMode').value=document.documentElement.dataset.appearance||'system';$('themeMode').onchange=()=>window.setAtlasAppearance($('themeMode').value);
-</script><script src="/vendor/cytoscape.min.js"></script><script src="/live-graph.js"></script></body></html>
+</script><script src="/vendor/cytoscape.min.js"></script><script src="/live-graph.js"></script><script src="/recharts-metalcharts.js"></script></body></html>

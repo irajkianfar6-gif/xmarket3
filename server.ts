@@ -5,7 +5,12 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { load as loadYaml } from 'js-yaml';
 import { WebSocketServer } from 'ws';
-import { buildAdapters, supervise } from './src/adapters.ts';
+import {
+  buildAdapters,
+  ExchangeRateApiAdapter,
+  MetalChartsAdapter,
+  supervise,
+} from './src/adapters.ts';
 import type { GatewayConfig } from './src/hub.ts';
 import { Hub, VERSION, utcnow } from './src/hub.ts';
 
@@ -101,6 +106,7 @@ export function createGatewayServer(cfg: GatewayConfig) {
   const dashboardPath = path.join(__dirname, 'Aluminium-Terminal-Live-FA.html');
   const cytoscapePath = path.join(__dirname, 'node_modules/cytoscape/dist/cytoscape.min.js');
   const liveGraphPath = path.join(__dirname, 'public/live-graph.js');
+  const rechartsBundlePath = path.join(__dirname, 'public/recharts-metalcharts.js');
   app.get('/', (_req, res) => {
     res.sendFile(dashboardPath);
   });
@@ -112,6 +118,9 @@ export function createGatewayServer(cfg: GatewayConfig) {
   });
   app.get('/live-graph.js', (_req, res) => {
     res.type('application/javascript').sendFile(liveGraphPath);
+  });
+  app.get('/recharts-metalcharts.js', (_req, res) => {
+    res.type('application/javascript').sendFile(rechartsBundlePath);
   });
 
   app.get('/api/health', (_req, res) => {
@@ -146,6 +155,232 @@ export function createGatewayServer(cfg: GatewayConfig) {
   app.get('/api/news', (req, res) => {
     const limit = Number(req.query.limit ?? 100);
     res.json({ items: hub.store.news(Number.isFinite(limit) ? limit : 100) });
+  });
+
+  app.get('/api/metalcharts/aluminium', async (req, res) => {
+    const mc = adapters.metalcharts;
+    if (!(mc instanceof MetalChartsAdapter)) {
+      res.status(404).json({ detail: 'metalcharts adapter unavailable' });
+      return;
+    }
+    const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const payload = await mc.getAluminiumData(refresh);
+    const dailyHistory = hub.store
+      .history('LME_3M', 90)
+      .map(([date, price, src]) => ({ date, price, src }));
+    res.json({ ...payload, dailyHistory });
+  });
+
+  app.get('/api/fx/correlation', async (req, res) => {
+    type FxPairId = 'IRR_FREE' | 'IRR_CEX' | 'USDCNY' | 'EURUSD' | 'DXY';
+    const rawPair = String(req.query.pair || 'IRR_FREE').toUpperCase();
+    const allowedPairs: FxPairId[] = ['IRR_FREE', 'IRR_CEX', 'USDCNY', 'EURUSD', 'DXY'];
+    const pair: FxPairId = allowedPairs.includes(rawPair as FxPairId)
+      ? (rawPair as FxPairId)
+      : 'IRR_FREE';
+    const rawDays = Number(req.query.days ?? 30);
+    const days = Number.isFinite(rawDays) ? Math.min(365, Math.max(7, Math.round(rawDays))) : 30;
+    const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+
+    const erAdapter = adapters.exchangerate;
+    const mcAdapter = adapters.metalcharts;
+    const [erRes, mcData] = await Promise.all([
+      erAdapter instanceof ExchangeRateApiAdapter
+        ? erAdapter.getRates(refresh)
+        : Promise.resolve({ state: 'off', msg: 'unavailable', data: null }),
+      mcAdapter instanceof MetalChartsAdapter
+        ? mcAdapter.getAluminiumData(false)
+        : Promise.resolve(null),
+    ]);
+
+    const erRates = erRes.data?.rates || {};
+    const snap = hub.snapshot();
+    const todayDate = new Date().toISOString().slice(0, 10);
+
+    // 1. Aluminium history (LME_3M) + live MetalCharts ALI quote for today
+    const aluMap = new Map<string, { price: number; src: string }>();
+    for (const [d, p, src] of hub.store.history('LME_3M', days + 7)) {
+      if (Number.isFinite(p) && p > 0) aluMap.set(d, { price: p, src });
+    }
+    if (mcData?.latest && Number.isFinite(mcData.latest.price)) {
+      const liveDate = mcData.latest.timestamp.slice(0, 10) || todayDate;
+      aluMap.set(liveDate, { price: mcData.latest.price, src: 'METALCHARTS (Live)' });
+    }
+
+    // 2. FX history (convert IRT -> IRR by multiplying by 10 for IRR pairs)
+    const isIrrPair = pair === 'IRR_FREE' || pair === 'IRR_CEX';
+    const fxScale = isIrrPair ? 10 : 1;
+    const fxMap = new Map<string, { rate: number; src: string }>();
+    for (const [d, v, src] of hub.store.history(pair, days + 7)) {
+      if (Number.isFinite(v) && v > 0) fxMap.set(d, { rate: v * fxScale, src });
+    }
+
+    // Merge live secondary/FX spot on today's date when available
+    if (pair === 'IRR_FREE' && snap.IRR_FREE?.TGJU && Number.isFinite(snap.IRR_FREE.TGJU.v)) {
+      const liveD = snap.IRR_FREE.TGJU.ts.slice(0, 10) || todayDate;
+      fxMap.set(liveD, { rate: snap.IRR_FREE.TGJU.v * 10, src: 'TGJU (Live IRT×10)' });
+    } else if (pair === 'IRR_CEX') {
+      if (snap.IRR_CEX?.TGJU && Number.isFinite(snap.IRR_CEX.TGJU.v)) {
+        const liveD = snap.IRR_CEX.TGJU.ts.slice(0, 10) || todayDate;
+        fxMap.set(liveD, { rate: snap.IRR_CEX.TGJU.v * 10, src: 'TGJU CEX (IRT×10)' });
+      }
+      if (typeof erRates.IRR === 'number' && Number.isFinite(erRates.IRR) && !fxMap.has(todayDate)) {
+        fxMap.set(todayDate, { rate: Math.round(erRates.IRR), src: 'EXCHANGERATE_API' });
+      }
+    } else if (pair === 'USDCNY') {
+      const yahooCny = snap.USDCNY?.YAHOO?.v;
+      const ecbCny = snap.USDCNY?.ECB?.v;
+      const erCny = erRates.CNY;
+      if (typeof yahooCny === 'number' && Number.isFinite(yahooCny)) {
+        fxMap.set(todayDate, { rate: yahooCny, src: 'YAHOO' });
+      } else if (typeof ecbCny === 'number' && Number.isFinite(ecbCny)) {
+        fxMap.set(todayDate, { rate: ecbCny, src: 'ECB' });
+      } else if (typeof erCny === 'number' && Number.isFinite(erCny)) {
+        fxMap.set(todayDate, { rate: erCny, src: 'EXCHANGERATE_API' });
+      }
+    } else if (pair === 'EURUSD') {
+      const yahooEur = snap.EURUSD?.YAHOO?.v;
+      const ecbEur = snap.EURUSD?.ECB?.v;
+      const erEurInv = typeof erRates.EUR === 'number' && erRates.EUR > 0 ? 1 / erRates.EUR : undefined;
+      if (typeof yahooEur === 'number' && Number.isFinite(yahooEur)) {
+        fxMap.set(todayDate, { rate: yahooEur, src: 'YAHOO' });
+      } else if (typeof ecbEur === 'number' && Number.isFinite(ecbEur)) {
+        fxMap.set(todayDate, { rate: ecbEur, src: 'ECB' });
+      } else if (typeof erEurInv === 'number' && Number.isFinite(erEurInv)) {
+        fxMap.set(todayDate, { rate: erEurInv, src: 'EXCHANGERATE_API' });
+      }
+    } else if (pair === 'DXY' && snap.DXY?.YAHOO && Number.isFinite(snap.DXY.YAHOO.v)) {
+      fxMap.set(todayDate, { rate: snap.DXY.YAHOO.v, src: 'YAHOO' });
+    }
+
+    // 3. Date-aligned correlation timeline (forward-filling weekend gaps so Thu-Fri Iran vs Sat-Sun global align cleanly)
+    const cutoffDate = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
+    const allDates = Array.from(new Set([...aluMap.keys(), ...fxMap.keys()])).sort();
+
+    let lastAlu: { price: number; src: string } | null = null;
+    let lastFx: { rate: number; src: string } | null = null;
+    const aligned: Array<{
+      date: string;
+      aluminiumPrice: number;
+      fxRate: number;
+      aluminiumSrc: string;
+      fxSrc: string;
+      impliedIrrPerKg: number | null;
+    }> = [];
+
+    for (const d of allDates) {
+      const a = aluMap.get(d);
+      const f = fxMap.get(d);
+      if (a) lastAlu = a;
+      if (f) lastFx = f;
+      if (d < cutoffDate) continue;
+      if (lastAlu && lastFx) {
+        aligned.push({
+          date: d,
+          aluminiumPrice: Number(lastAlu.price.toFixed(4)),
+          fxRate: Number(lastFx.rate.toFixed(isIrrPair ? 0 : 4)),
+          aluminiumSrc: a ? a.src : `${lastAlu.src} (Carry)`,
+          fxSrc: f ? f.src : `${lastFx.src} (Carry)`,
+          impliedIrrPerKg: isIrrPair ? Math.round((lastAlu.price * lastFx.rate) / 1000) : null,
+        });
+      }
+    }
+
+    const pearson = (xs: number[], ys: number[]): number | null => {
+      if (xs.length < 3 || xs.length !== ys.length) return null;
+      const n = xs.length;
+      const mx = xs.reduce((s, v) => s + v, 0) / n;
+      const my = ys.reduce((s, v) => s + v, 0) / n;
+      let num = 0;
+      let dx2 = 0;
+      let dy2 = 0;
+      for (let i = 0; i < n; i++) {
+        const dx = xs[i] - mx;
+        const dy = ys[i] - my;
+        num += dx * dy;
+        dx2 += dx * dx;
+        dy2 += dy * dy;
+      }
+      const den = Math.sqrt(dx2 * dy2);
+      if (!Number.isFinite(den) || den === 0) return null;
+      return Number((num / den).toFixed(4));
+    };
+
+    const xs = aligned.map((p) => p.aluminiumPrice);
+    const ys = aligned.map((p) => p.fxRate);
+    const levelCorrelation = pearson(xs, ys);
+
+    const rx: number[] = [];
+    const ry: number[] = [];
+    for (let i = 1; i < aligned.length; i++) {
+      const prevA = aligned[i - 1].aluminiumPrice;
+      const prevF = aligned[i - 1].fxRate;
+      if (prevA > 0 && prevF > 0) {
+        rx.push((aligned[i].aluminiumPrice - prevA) / prevA);
+        ry.push((aligned[i].fxRate - prevF) / prevF);
+      }
+    }
+    const returnsCorrelation = pearson(rx, ry);
+
+    const aluStart = aligned[0]?.aluminiumPrice;
+    const aluEnd = aligned[aligned.length - 1]?.aluminiumPrice;
+    const fxStart = aligned[0]?.fxRate;
+    const fxEnd = aligned[aligned.length - 1]?.fxRate;
+
+    const bestPick = (id: string, pref: string[]): { v: number; ts: string; src: string } | null => {
+      const m = snap[id];
+      if (!m) return null;
+      for (const s of pref) {
+        if (m[s] && Number.isFinite(m[s].v)) return { v: m[s].v, ts: m[s].ts, src: s };
+      }
+      const firstKey = Object.keys(m)[0];
+      return firstKey && m[firstKey] ? { v: m[firstKey].v, ts: m[firstKey].ts, src: firstKey } : null;
+    };
+
+    const tgjuFree = bestPick('IRR_FREE', ['TGJU', 'NAVASAN']);
+    const tgjuCex = bestPick('IRR_CEX', ['TGJU']);
+    const cnyBest = bestPick('USDCNY', ['YAHOO', 'ECB']);
+    const eurBest = bestPick('EURUSD', ['YAHOO', 'ECB']);
+    const dxyBest = bestPick('DXY', ['YAHOO']);
+
+    res.json({
+      pair,
+      days,
+      isIrrPair,
+      pointsCount: aligned.length,
+      series: aligned,
+      metrics: {
+        pearsonLevel: levelCorrelation,
+        pearsonReturns: returnsCorrelation,
+        aluminiumChangePct:
+          aluStart && aluEnd ? Number((((aluEnd - aluStart) / aluStart) * 100).toFixed(2)) : null,
+        fxChangePct:
+          fxStart && fxEnd ? Number((((fxEnd - fxStart) / fxStart) * 100).toFixed(2)) : null,
+        latestAluminium: aluEnd ?? mcData?.latest?.price ?? null,
+        latestFx: fxEnd ?? null,
+        impliedIrrPerKg:
+          isIrrPair && aluEnd && fxEnd ? Math.round((aluEnd * fxEnd) / 1000) : null,
+      },
+      secondarySource: {
+        provider: 'ExchangeRate-API Open Access (open.er-api.com) + TGJU + ECB',
+        state: erRes.state,
+        lastUpdateUtc: erRes.data?.timeLastUpdateUtc || null,
+        nextUpdateUtc: erRes.data?.timeNextUpdateUtc || null,
+        fetchedAt: erRes.data?.fetchedAt || null,
+        rates: {
+          usdIrrGlobal: typeof erRates.IRR === 'number' ? Math.round(erRates.IRR) : null,
+          usdIrrFree: tgjuFree ? Math.round(tgjuFree.v * 10) : null,
+          usdTomanFree: tgjuFree ? Math.round(tgjuFree.v) : null,
+          usdIrrCex: tgjuCex ? Math.round(tgjuCex.v * 10) : null,
+          usdCny: cnyBest?.v ?? (typeof erRates.CNY === 'number' ? erRates.CNY : null),
+          eurUsd:
+            eurBest?.v ??
+            (typeof erRates.EUR === 'number' && erRates.EUR > 0 ? Number((1 / erRates.EUR).toFixed(4)) : null),
+          usdAed: typeof erRates.AED === 'number' ? erRates.AED : null,
+          dxy: dxyBest?.v ?? null,
+        },
+      },
+    });
   });
 
   app.post('/api/manual', async (req, res) => {

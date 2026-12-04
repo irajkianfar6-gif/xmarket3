@@ -1054,33 +1054,86 @@ interface MetalChartsQuote {
   symbol?: string;
   price?: number;
   change24h?: number;
+  changePercent24h?: number;
   high24h?: number;
   low24h?: number;
   open24h?: number;
   bid?: number;
   ask?: number;
   exchange?: string;
+  marketType?: string;
+  currency?: string;
   unit?: string;
   stale?: boolean;
   timestamp?: string;
 }
 
+export interface MetalChartsTickPoint {
+  ts: string;
+  tsMs: number;
+  price: number;
+  bid?: number;
+  ask?: number;
+}
+
+export interface MetalChartsLatest {
+  symbol: string;
+  price: number;
+  change24h?: number;
+  changePercent24h?: number;
+  high24h?: number;
+  low24h?: number;
+  open24h?: number;
+  bid?: number;
+  ask?: number;
+  exchange: string;
+  currency: string;
+  unit: string;
+  stale: boolean;
+  timestamp: string;
+  fetchedAt: string;
+  rateLimitRemaining?: string;
+}
+
 export class MetalChartsAdapter extends Adapter {
   name = 'metalcharts';
   src = 'METALCHARTS';
+  private ticks: MetalChartsTickPoint[] = [];
+  private latestQuote: MetalChartsLatest | null = null;
+  private lastFetchMs = 0;
+  private inFlight: Promise<void> | null = null;
 
-  async run(): Promise<void> {
-    const key = this.secret('api_key', 'ALX_METALCHARTS_KEY').trim();
+  private getApiKey(): string {
+    return this.secret('api_key', 'ALX_METALCHARTS_KEY').trim();
+  }
+
+  private recordPoint(pt: MetalChartsTickPoint): void {
+    const prev = this.ticks[this.ticks.length - 1];
+    if (!prev || pt.tsMs > prev.tsMs || pt.price !== prev.price || pt.bid !== prev.bid || pt.ask !== prev.ask) {
+      this.ticks.push(pt);
+    }
+    const cutoffMs = Date.now() - 7 * 86400_000;
+    while (this.ticks.length > 1 && this.ticks[0].tsMs < cutoffMs) {
+      this.ticks.shift();
+    }
+    if (this.ticks.length > 2000) {
+      this.ticks.splice(0, this.ticks.length - 2000);
+    }
+  }
+
+  async fetchPrices(): Promise<void> {
+    if (this.inFlight) return this.inFlight;
+    const key = this.getApiKey();
     if (!key) {
       this.state = 'off';
       this.msg = 'api_key missing (config or ALX_METALCHARTS_KEY)';
       return;
     }
+
     const url = String(this.cfg.url || 'https://api.metalcharts.org/v1/prices');
     const mapping = (this.cfg.map as Record<string, string>) || { ALI: 'LME_3M' };
-    const every = Math.max(60, Number(this.cfg.interval_seconds ?? 360));
 
-    while (!this.stopFlag) {
+    this.inFlight = (async () => {
       try {
         const r = await fetch(url, {
           headers: { ...UA, Authorization: `Bearer ${key}` },
@@ -1093,8 +1146,11 @@ export class MetalChartsAdapter extends Adapter {
           timestamp?: string;
         };
         const data = j.data || {};
+        const rem = r.headers.get('x-ratelimit-month-remaining') || undefined;
         let n = 0;
         let lastSummary = '';
+        this.lastFetchMs = Date.now();
+
         for (const [sym, iid] of Object.entries(mapping)) {
           const q = data[sym];
           if (!q || typeof q.price !== 'number' || !Number.isFinite(q.price)) continue;
@@ -1102,15 +1158,50 @@ export class MetalChartsAdapter extends Adapter {
             typeof q.change24h === 'number' && Number.isFinite(q.change24h)
               ? Number((q.price - q.change24h).toFixed(4))
               : undefined;
+          const quoteTs = q.timestamp || j.timestamp || new Date().toISOString();
+          const tsMs = Date.parse(quoteTs) || Date.now();
+
+          if (sym === 'ALI' || iid === 'LME_3M') {
+            const priceVal = Number(q.price.toFixed(4));
+            const bidVal = typeof q.bid === 'number' ? Number(q.bid.toFixed(4)) : undefined;
+            const askVal = typeof q.ask === 'number' ? Number(q.ask.toFixed(4)) : undefined;
+            this.latestQuote = {
+              symbol: q.symbol || sym,
+              price: priceVal,
+              change24h: typeof q.change24h === 'number' ? Number(q.change24h.toFixed(4)) : undefined,
+              changePercent24h:
+                typeof q.changePercent24h === 'number' ? Number(q.changePercent24h.toFixed(4)) : undefined,
+              high24h: typeof q.high24h === 'number' ? Number(q.high24h.toFixed(4)) : undefined,
+              low24h: typeof q.low24h === 'number' ? Number(q.low24h.toFixed(4)) : undefined,
+              open24h: typeof q.open24h === 'number' ? Number(q.open24h.toFixed(4)) : prev,
+              bid: bidVal,
+              ask: askVal,
+              exchange: q.exchange || 'LME',
+              currency: q.currency || 'USD',
+              unit: q.unit || 'mt',
+              stale: Boolean(q.stale),
+              timestamp: quoteTs,
+              fetchedAt: new Date().toISOString(),
+              rateLimitRemaining: rem,
+            };
+            this.recordPoint({
+              ts: quoteTs,
+              tsMs,
+              price: priceVal,
+              bid: bidVal,
+              ask: askVal,
+            });
+          }
+
           const res = await this.emit({
             id: iid,
             v: Number(q.price.toFixed(4)),
-            ts: q.timestamp || j.timestamp || utcnow(),
+            ts: quoteTs,
             bid: typeof q.bid === 'number' ? Number(q.bid.toFixed(4)) : undefined,
             ask: typeof q.ask === 'number' ? Number(q.ask.toFixed(4)) : undefined,
             high: typeof q.high24h === 'number' ? Number(q.high24h.toFixed(4)) : undefined,
             low: typeof q.low24h === 'number' ? Number(q.low24h.toFixed(4)) : undefined,
-            open: typeof q.open24h === 'number' ? Number(q.open24h.toFixed(4)) : undefined,
+            open: typeof q.open24h === 'number' ? Number(q.open24h.toFixed(4)) : prev,
             prev,
             cad: 'rt',
             note: `MetalCharts (${sym} · ${q.exchange || 'LME'} ${q.unit || 'mt'})`,
@@ -1120,11 +1211,133 @@ export class MetalChartsAdapter extends Adapter {
             lastSummary = `${sym}→${iid} ${q.price.toFixed(2)}`;
           }
         }
-        const rem = r.headers.get('x-ratelimit-month-remaining');
         this.ok(`${lastSummary || `${n} quotes`}${rem ? ` · ${rem} left/mo` : ''}`);
       } catch (e) {
         this.err(e instanceof Error ? e.message : String(e));
+      } finally {
+        this.inFlight = null;
       }
+    })();
+
+    return this.inFlight;
+  }
+
+  async getAluminiumData(refresh = false): Promise<{
+    configured: boolean;
+    state: string;
+    msg: string;
+    latest: MetalChartsLatest | null;
+    ticks: MetalChartsTickPoint[];
+  }> {
+    const configured = Boolean(this.getApiKey());
+    const ageMs = Date.now() - this.lastFetchMs;
+    if (configured && ((!this.latestQuote && ageMs > 5000) || (refresh && ageMs > 15000))) {
+      await this.fetchPrices();
+    }
+    return {
+      configured,
+      state: this.state,
+      msg: this.msg,
+      latest: this.latestQuote,
+      ticks: [...this.ticks],
+    };
+  }
+
+  async run(): Promise<void> {
+    if (!this.getApiKey()) {
+      this.state = 'off';
+      this.msg = 'api_key missing (config or ALX_METALCHARTS_KEY)';
+      return;
+    }
+    const every = Math.max(60, Number(this.cfg.interval_seconds ?? 360));
+    while (!this.stopFlag) {
+      await this.fetchPrices();
+      await sleep(every * 1000);
+    }
+  }
+}
+
+export interface ExchangeRateSnapshot {
+  baseCode: string;
+  timeLastUpdateUtc: string;
+  timeNextUpdateUtc: string;
+  fetchedAt: string;
+  rates: Record<string, number>;
+}
+
+// ============================================================================ ExchangeRate-API Open Access (keyless global secondary FX rates: USD/IRR, CNY, EUR, AED)
+export class ExchangeRateApiAdapter extends Adapter {
+  name = 'exchangerate';
+  src = 'EXCHANGERATE_API';
+  private snapshot: ExchangeRateSnapshot | null = null;
+  private lastFetchMs = 0;
+  private inFlight: Promise<ExchangeRateSnapshot | null> | null = null;
+
+  async fetchLatest(): Promise<ExchangeRateSnapshot | null> {
+    if (this.inFlight) return this.inFlight;
+    this.inFlight = (async () => {
+      try {
+        const url = String(this.cfg.url || 'https://open.er-api.com/v6/latest/USD');
+        const r = await fetch(url, {
+          headers: UA,
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j = (await r.json()) as {
+          result?: string;
+          base_code?: string;
+          time_last_update_utc?: string;
+          time_next_update_utc?: string;
+          rates?: Record<string, number>;
+        };
+        if (j.result !== 'success' || !j.rates) {
+          throw new Error('unexpected ExchangeRate-API response');
+        }
+        const snap: ExchangeRateSnapshot = {
+          baseCode: j.base_code || 'USD',
+          timeLastUpdateUtc: j.time_last_update_utc || new Date().toUTCString(),
+          timeNextUpdateUtc: j.time_next_update_utc || '',
+          fetchedAt: new Date().toISOString(),
+          rates: j.rates,
+        };
+        this.snapshot = snap;
+        this.lastFetchMs = Date.now();
+        const irr = snap.rates.IRR;
+        const cny = snap.rates.CNY;
+        this.ok(
+          `USD/IRR ${typeof irr === 'number' ? Math.round(irr).toLocaleString('en-US') : '—'} · CNY ${typeof cny === 'number' ? cny.toFixed(4) : '—'}`,
+        );
+        return snap;
+      } catch (e) {
+        this.err(e instanceof Error ? e.message : String(e));
+        return this.snapshot;
+      } finally {
+        this.inFlight = null;
+      }
+    })();
+    return this.inFlight;
+  }
+
+  async getRates(refresh = false): Promise<{
+    state: string;
+    msg: string;
+    data: ExchangeRateSnapshot | null;
+  }> {
+    const ageMs = Date.now() - this.lastFetchMs;
+    if (!this.snapshot || (refresh && ageMs > 15_000) || ageMs > 300_000) {
+      await this.fetchLatest();
+    }
+    return {
+      state: this.state,
+      msg: this.msg,
+      data: this.snapshot,
+    };
+  }
+
+  async run(): Promise<void> {
+    const every = Math.max(300, Number(this.cfg.interval_seconds ?? 1800));
+    while (!this.stopFlag) {
+      await this.fetchLatest();
       await sleep(every * 1000);
     }
   }
@@ -1141,6 +1354,7 @@ export function buildAdapters(hub: Hub, cfg: GatewayConfig): Record<string, Adap
     treasury: new TreasuryAdapter(hub, acfg.treasury),
     bdi: new BdiAdapter(hub, acfg.bdi),
     tgju: new TgjuAdapter(hub, acfg.tgju),
+    exchangerate: new ExchangeRateApiAdapter(hub, acfg.exchangerate || { enabled: true }),
     navasan: new NavasanAdapter(hub, acfg.navasan),
     yahoo: new YahooAdapter(hub, acfg.yahoo),
     http: new HttpJsonAdapter(hub, acfg.http),
