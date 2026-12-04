@@ -31,6 +31,13 @@ adapters:
   westmetall:
     enabled: true          # public LME cash-settlement / 3-month / stock table; be polite (≥ 15 min)
     interval_seconds: 1800
+  metalcharts:
+    enabled: true          # MetalCharts live LME Aluminium (ALI -> LME_3M); key via ALX_METALCHARTS_KEY
+    api_key: ""
+    interval_seconds: 360
+    url: https://api.metalcharts.org/v1/prices
+    map:
+      ALI: LME_3M
   shfe:
     enabled: true          # Sina Finance SHFE AL0/AO0 futures + Eastmoney AO_WARRANT (keyless)
     interval_seconds: 60

@@ -11,7 +11,32 @@ import { Hub, VERSION, utcnow } from './src/hub.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+function loadLocalEnv(): void {
+  const envPath = path.join(__dirname, '.env');
+  if (!fs.existsSync(envPath)) return;
+  try {
+    const lines = fs.readFileSync(envPath, 'utf-8').split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const k = trimmed.slice(0, eq).trim();
+      let v = trimmed.slice(eq + 1).trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+        v = v.slice(1, -1);
+      }
+      if (k && !(k in process.env)) {
+        process.env[k] = v;
+      }
+    }
+  } catch {
+    // ignore unreadable .env
+  }
+}
+
 export function loadConfig(cfgPath: string): GatewayConfig {
+  loadLocalEnv();
   const raw = fs.readFileSync(cfgPath, 'utf-8');
   const cfg = (loadYaml(raw) as GatewayConfig) || {};
   const ijPath = path.join(path.dirname(path.resolve(cfgPath)), 'instruments.json');
@@ -74,11 +99,19 @@ export function createGatewayServer(cfg: GatewayConfig) {
   };
 
   const dashboardPath = path.join(__dirname, 'Aluminium-Terminal-Live-FA.html');
+  const cytoscapePath = path.join(__dirname, 'node_modules/cytoscape/dist/cytoscape.min.js');
+  const liveGraphPath = path.join(__dirname, 'public/live-graph.js');
   app.get('/', (_req, res) => {
     res.sendFile(dashboardPath);
   });
   app.get('/Aluminium-Terminal-Live-FA.html', (_req, res) => {
     res.sendFile(dashboardPath);
+  });
+  app.get('/vendor/cytoscape.min.js', (_req, res) => {
+    res.type('application/javascript').sendFile(cytoscapePath);
+  });
+  app.get('/live-graph.js', (_req, res) => {
+    res.type('application/javascript').sendFile(liveGraphPath);
   });
 
   app.get('/api/health', (_req, res) => {

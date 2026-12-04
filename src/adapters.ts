@@ -1049,11 +1049,93 @@ export class SimulatorAdapter extends Adapter {
   }
 }
 
+// ============================================================================ MetalCharts API (LME Aluminium & Base Metals, Bearer token)
+interface MetalChartsQuote {
+  symbol?: string;
+  price?: number;
+  change24h?: number;
+  high24h?: number;
+  low24h?: number;
+  open24h?: number;
+  bid?: number;
+  ask?: number;
+  exchange?: string;
+  unit?: string;
+  stale?: boolean;
+  timestamp?: string;
+}
+
+export class MetalChartsAdapter extends Adapter {
+  name = 'metalcharts';
+  src = 'METALCHARTS';
+
+  async run(): Promise<void> {
+    const key = this.secret('api_key', 'ALX_METALCHARTS_KEY').trim();
+    if (!key) {
+      this.state = 'off';
+      this.msg = 'api_key missing (config or ALX_METALCHARTS_KEY)';
+      return;
+    }
+    const url = String(this.cfg.url || 'https://api.metalcharts.org/v1/prices');
+    const mapping = (this.cfg.map as Record<string, string>) || { ALI: 'LME_3M' };
+    const every = Math.max(60, Number(this.cfg.interval_seconds ?? 360));
+
+    while (!this.stopFlag) {
+      try {
+        const r = await fetch(url, {
+          headers: { ...UA, Authorization: `Bearer ${key}` },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j = (await r.json()) as {
+          success?: boolean;
+          data?: Record<string, MetalChartsQuote>;
+          timestamp?: string;
+        };
+        const data = j.data || {};
+        let n = 0;
+        let lastSummary = '';
+        for (const [sym, iid] of Object.entries(mapping)) {
+          const q = data[sym];
+          if (!q || typeof q.price !== 'number' || !Number.isFinite(q.price)) continue;
+          const prev =
+            typeof q.change24h === 'number' && Number.isFinite(q.change24h)
+              ? Number((q.price - q.change24h).toFixed(4))
+              : undefined;
+          const res = await this.emit({
+            id: iid,
+            v: Number(q.price.toFixed(4)),
+            ts: q.timestamp || j.timestamp || utcnow(),
+            bid: typeof q.bid === 'number' ? Number(q.bid.toFixed(4)) : undefined,
+            ask: typeof q.ask === 'number' ? Number(q.ask.toFixed(4)) : undefined,
+            high: typeof q.high24h === 'number' ? Number(q.high24h.toFixed(4)) : undefined,
+            low: typeof q.low24h === 'number' ? Number(q.low24h.toFixed(4)) : undefined,
+            open: typeof q.open24h === 'number' ? Number(q.open24h.toFixed(4)) : undefined,
+            prev,
+            cad: 'rt',
+            note: `MetalCharts (${sym} · ${q.exchange || 'LME'} ${q.unit || 'mt'})`,
+          });
+          if (res.ok) {
+            n++;
+            lastSummary = `${sym}→${iid} ${q.price.toFixed(2)}`;
+          }
+        }
+        const rem = r.headers.get('x-ratelimit-month-remaining');
+        this.ok(`${lastSummary || `${n} quotes`}${rem ? ` · ${rem} left/mo` : ''}`);
+      } catch (e) {
+        this.err(e instanceof Error ? e.message : String(e));
+      }
+      await sleep(every * 1000);
+    }
+  }
+}
+
 export function buildAdapters(hub: Hub, cfg: GatewayConfig): Record<string, Adapter> {
   const acfg = cfg.adapters || {};
   return {
     bloomberg: new BloombergAdapter(hub, acfg.bloomberg),
     westmetall: new WestmetallAdapter(hub, acfg.westmetall),
+    metalcharts: new MetalChartsAdapter(hub, acfg.metalcharts),
     shfe: new ShfePublicAdapter(hub, acfg.shfe),
     ecb: new FrankfurterAdapter(hub, acfg.ecb),
     treasury: new TreasuryAdapter(hub, acfg.treasury),

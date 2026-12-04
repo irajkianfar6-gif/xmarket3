@@ -149,7 +149,18 @@ mark{background:#ff9f1c44;color:inherit;padding:0 2px;border-radius:2px}
 @media(max-width:1100px){.lv-grid,.lv-grid3,.mg-grid{grid-template-columns:1fr}}
 @media(max-width:700px){.tb-clocks{display:none}.mg-in{grid-template-columns:1fr}.t-table{font-size:11px}}
 @media print{#termbar,#simBanner{display:none}}
-</style><script id="alx-skin-boot">(function(){var d=document.documentElement,s='terminal';try{var c=JSON.parse(localStorage.getItem('alx.cfg.v2')||'{}');if(c.skin)s=c.skin}catch(e){}d.dataset.skin=s;if(s==='terminal')d.dataset.theme='dark'})();</script><body><div id="termbar"><div class="tb-row"><span class="tb-brand">ALX<b>TERMINAL</b></span><div class="tb-cmd"><span>⟩</span><input id="cmd" list="cmdList" autocomplete="off" spellcheck="false" dir="ltr" aria-label="خط فرمان" placeholder="LMAHDS03 Comdty GP · CURVE · ARB · MRG · ALRT LME_3M &lt; 2750 · HELP   ( / )"><datalist id="cmdList"></datalist></div><div id="connLights" class="tb-lights" aria-live="polite"></div><div id="clocks" class="tb-clocks"></div><div class="tb-sets"><select id="skinSel" aria-label="پوسته"><option value="terminal">پوستهٔ ترمینال</option><option value="atlas">پوستهٔ اطلس</option></select><select id="digitSel" aria-label="نوع ارقام"><option value="en">0-9</option><option value="fa">۰-۹</option></select></div></div><div id="tape" class="tb-tape" dir="ltr" aria-label="نوار قیمت"><div class="tape-in" id="tapeIn"></div></div></div><div id="simBanner" hidden>حالت شبیه‌سازی فعال است — اعداد با برچسب SIM واقعی نیستند و ذخیره نمی‌شوند.</div><header><div class="wrap"><div class="eyebrow"><span>اطلس فلزات پایه &nbsp; / &nbsp; میز تحلیل بازرگانی</span><b class="eng">MARKET INTELLIGENCE &nbsp; / &nbsp; LIVE TERMINAL &nbsp; / &nbsp; NETWORK EXPLORER</b><label class="theme-control"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>ظاهر داشبورد <select id="themeMode" aria-label="تم کل داشبورد"><option value="system">مطابق دستگاه</option><option value="light">روشن</option><option value="dark">تیره</option></select></label></div><div class="mast"><div><h1>رصدخانهٔ قیمت و حاشیهٔ آلومینیوم</h1><p>خرید از چین، تولید در ایران و قیمت‌گذاری جهانی • پایش لحظه‌ای بازار با اتصال به بلومبرگ و منابع عمومی، شبکهٔ متغیرها، شواهد و مدل‌های مالی در یک ترمینال.</p></div><div class="atom" dir="ltr"><sup>13</sup> Al</div></div></div></header><main class="wrap"><noscript>برای نمایش گراف تعاملی، فایل را در مرورگری با JavaScript فعال باز کنید.</noscript><div class="stats" id="stats"></div><nav class="tabs" aria-label="بخش‌های داشبورد"><button data-tab="live" class="tl">ترمینال زنده</button><button data-tab="curve" class="tl">منحنی و آربیتراژ</button><button data-tab="margin" class="tl">حاشیهٔ زنده</button><button data-tab="alerts" class="tl">هشدار و تقویم<span id="alertDot" class="alert-dot" hidden></span></button><button data-tab="news" class="tl">اخبار</button><button data-tab="conn" class="tl">اتصالات داده</button><span class="tabsep" aria-hidden="true"></span><button data-tab="desk">میز تحلیل</button><button data-tab="map">شبکهٔ روابط</button><button data-tab="register">رجیستر شاخص‌ها</button><button data-tab="models">آبشار و سناریو</button><button data-tab="audit">تطبیق منابع</button><button data-tab="evidence">دفتر شواهد</button><button data-tab="lab">همبستگی</button><button data-tab="data">جداول مبنای ۰۰۲</button><button data-tab="guide">روش و پایش</button></nav>
+.lg-toolbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel2);font-size:12px}
+.lg-toolbar label{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.lg-toolbar input[type=search],.lg-toolbar select{min-height:28px;padding:2px 7px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:12px;border-radius:3px}
+.lg-layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:12px;padding:10px;align-items:start}
+.lg-stage{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--surface)}
+#lgCanvas{width:100%;height:640px;position:relative;direction:ltr}
+.lg-legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:7px 12px;border-top:1px solid var(--line);background:var(--panel2);font-size:11.5px;color:var(--muted)}
+.lg-legend span{display:inline-flex;align-items:center;gap:5px}
+.lg-dot{display:inline-block;width:10px;height:10px;border-radius:2px;border:2px solid currentColor}
+.lg-inspect{border:1px solid var(--line);border-radius:4px;padding:10px;background:var(--surface);max-height:688px;overflow:auto}
+@media(max-width:1100px){.lg-layout{grid-template-columns:1fr}.lg-inspect{max-height:none}#lgCanvas{height:520px}}
+</style><script id="alx-skin-boot">(function(){var d=document.documentElement,s='terminal';try{var c=JSON.parse(localStorage.getItem('alx.cfg.v2')||'{}');if(c.skin)s=c.skin}catch(e){}d.dataset.skin=s;if(s==='terminal')d.dataset.theme='dark'})();</script><body><div id="termbar"><div class="tb-row"><span class="tb-brand">ALX<b>TERMINAL</b></span><div class="tb-cmd"><span>⟩</span><input id="cmd" list="cmdList" autocomplete="off" spellcheck="false" dir="ltr" aria-label="خط فرمان" placeholder="LMAHDS03 Comdty GP · CURVE · ARB · MRG · ALRT LME_3M &lt; 2750 · HELP   ( / )"><datalist id="cmdList"></datalist></div><div id="connLights" class="tb-lights" aria-live="polite"></div><div id="clocks" class="tb-clocks"></div><div class="tb-sets"><select id="skinSel" aria-label="پوسته"><option value="terminal">پوستهٔ ترمینال</option><option value="atlas">پوستهٔ اطلس</option></select><select id="digitSel" aria-label="نوع ارقام"><option value="en">0-9</option><option value="fa">۰-۹</option></select></div></div><div id="tape" class="tb-tape" dir="ltr" aria-label="نوار قیمت"><div class="tape-in" id="tapeIn"></div></div></div><div id="simBanner" hidden>حالت شبیه‌سازی فعال است — اعداد با برچسب SIM واقعی نیستند و ذخیره نمی‌شوند.</div><header><div class="wrap"><div class="eyebrow"><span>اطلس فلزات پایه &nbsp; / &nbsp; میز تحلیل بازرگانی</span><b class="eng">MARKET INTELLIGENCE &nbsp; / &nbsp; LIVE TERMINAL &nbsp; / &nbsp; NETWORK EXPLORER</b><label class="theme-control"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>ظاهر داشبورد <select id="themeMode" aria-label="تم کل داشبورد"><option value="system">مطابق دستگاه</option><option value="light">روشن</option><option value="dark">تیره</option></select></label></div><div class="mast"><div><h1>رصدخانهٔ قیمت و حاشیهٔ آلومینیوم</h1><p>خرید از چین، تولید در ایران و قیمت‌گذاری جهانی • پایش لحظه‌ای بازار با اتصال به بلومبرگ و منابع عمومی، شبکهٔ متغیرها، شواهد و مدل‌های مالی در یک ترمینال.</p></div><div class="atom" dir="ltr"><sup>13</sup> Al</div></div></div></header><main class="wrap"><noscript>برای نمایش گراف تعاملی، فایل را در مرورگری با JavaScript فعال باز کنید.</noscript><div class="stats" id="stats"></div><nav class="tabs" aria-label="بخش‌های داشبورد"><button data-tab="live" class="tl">ترمینال زنده</button><button data-tab="curve" class="tl">منحنی و آربیتراژ</button><button data-tab="margin" class="tl">حاشیهٔ زنده</button><button data-tab="alerts" class="tl">هشدار و تقویم<span id="alertDot" class="alert-dot" hidden></span></button><button data-tab="news" class="tl">اخبار</button><button data-tab="conn" class="tl">اتصالات داده</button><button data-tab="livegraph" class="tl">گراف هوشمند زنده</button><span class="tabsep" aria-hidden="true"></span><button data-tab="desk">میز تحلیل</button><button data-tab="map">شبکهٔ روابط</button><button data-tab="register">رجیستر شاخص‌ها</button><button data-tab="models">آبشار و سناریو</button><button data-tab="audit">تطبیق منابع</button><button data-tab="evidence">دفتر شواهد</button><button data-tab="lab">همبستگی</button><button data-tab="data">جداول مبنای ۰۰۲</button><button data-tab="guide">روش و پایش</button></nav>
 <section id="live" class="pane" hidden>
 <div class="lv-grid">
 <article class="panel t-panel" id="weiPanel"><div class="t-head"><b>WEI ⟩ مانیتور بازار</b><div class="t-tools"><span id="grpChips"></span><input id="weiQ" type="search" placeholder="فیلتر نماد / تیکر…" aria-label="فیلتر مانیتور"><button id="weiCsv" title="خروجی CSV از تابلوی فعلی">CSV</button></div></div><div class="t-scroll" id="weiWrap"><table class="t-table" id="weiTable"></table></div><div class="t-note" id="weiNote"></div></article>
@@ -211,6 +222,66 @@ mark{background:#ff9f1c44;color:inherit;padding:0 2px;border-radius:2px}
 </div>
 <article class="panel t-panel"><div class="t-head"><b>DQ ⟩ دفتر کیفیت داده (رد، قرنطینه، اختلاف منابع)</b><button id="dqClear">پاک‌کردن</button></div><div id="dqLog" class="t-scroll mid"></div></article>
 <article class="panel"><h3>ملاحظات مجوز و انطباق</h3><p class="fine">دادهٔ Bloomberg Desktop API فقط برای کاربر دارای مجوز روی همان رایانه است؛ توزیع در شبکه یا برای کاربران دیگر به B-PIPE یا مجوز سرور نیاز دارد. نمایش و بازتوزیع قیمت‌های LME، SHFE، CME و ارزیابی‌های Platts/Fastmarkets/SMM تابع مجوز همان ناشر است. خواندن جدول عمومی Westmetall باید با فاصلهٔ زمانی معقول و مطابق شرایط استفادهٔ آن سایت باشد. این داشبورد داده را به هیچ سروری غیر از اتصال‌های تعریف‌شده توسط شما ارسال نمی‌کند.</p></article>
+</section>
+<section id="livegraph" class="pane" hidden>
+<article class="panel t-panel">
+  <div class="t-head">
+    <b>GRAPH ⟩ شبکهٔ هوشمند زندهٔ عوامل، روندها، بازیگران، خبرها و هشدارها (Cytoscape)</b>
+    <span id="lgStats" class="t-badge">در حال بارگذاری…</span>
+  </div>
+  <div class="lg-toolbar">
+    <input id="lgSearch" type="search" placeholder="جست‌وجوی گره، بازیگر یا نماد…" aria-label="جست‌وجو در گراف زنده">
+    <label>چیدمان
+      <select id="lgLayout">
+        <option value="chain">زنجیرهٔ ارزش و انتقال اثر</option>
+        <option value="cose">شبکهٔ نیرو-محور (COSE)</option>
+        <option value="concentric">هم‌مرکز (درجهٔ نفوذ)</option>
+        <option value="breadthfirst">درخت علّی سلسله‌مراتبی</option>
+      </select>
+    </label>
+    <label>پنجرهٔ همبستگی
+      <select id="lgCorrWin">
+        <option value="30">۳۰ روزه</option>
+        <option value="90" selected>۹۰ روزه</option>
+        <option value="180">۱۸۰ روزه</option>
+      </select>
+    </label>
+    <label>حد |r| ≥ <span id="lgCorrVal" class="num">0.55</span>
+      <input id="lgCorrMin" type="range" min="0.35" max="0.90" step="0.05" value="0.55">
+    </label>
+    <label>اخبار زنده
+      <select id="lgNewsMax">
+        <option value="0">خاموش</option>
+        <option value="6">۶ خبر</option>
+        <option value="12" selected>۱۲ خبر</option>
+        <option value="18">۱۸ خبر</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="lgShowActors" checked>بازیگران</label>
+    <label><input type="checkbox" id="lgShowNews" checked>اخبار RSS</label>
+    <label><input type="checkbox" id="lgShowAlerts" checked>هشدارها/DIV</label>
+    <label><input type="checkbox" id="lgShowDerived" checked>شاخص‌های مشتق</label>
+    <label><input type="checkbox" id="lgShowCausal" checked>روابط علّی</label>
+    <label><input type="checkbox" id="lgShowCorr" checked>همبستگی زنده</label>
+    <label><input type="checkbox" id="lgOnlyLive">فقط داده‌های زنده</label>
+    <button type="button" id="lgFit">جا دادن نما</button>
+    <button type="button" id="lgReset">بازنشانی</button>
+  </div>
+  <div class="lg-layout">
+    <div class="lg-stage">
+      <div id="lgCanvas" role="application" aria-label="گراف تعاملی زنده"></div>
+      <div class="lg-legend">
+        <span><i class="lg-dot" style="color:var(--up)"></i>روند صعودی / اثر مثبت (+)</span>
+        <span><i class="lg-dot" style="color:var(--dn)"></i>روند نزولی / اثر منفی (−)</span>
+        <span><i class="lg-dot" style="color:#b38ef5;border-radius:50%"></i>بازیگر بازار (شش‌ضلعی)</span>
+        <span><i class="lg-dot" style="color:#57a6ff"></i>خبر زندهٔ RSS</span>
+        <span><i class="lg-dot" style="color:var(--amb);transform:rotate(45deg)"></i>هشدار یا اختلاف منبع</span>
+        <span>خط‌چین نقطه‌ای: همبستگی آماری زنده (r) • دبل‌کلیک: باز کردن جزئیات یا خبر</span>
+      </div>
+    </div>
+    <aside id="lgInspect" class="lg-inspect" aria-live="polite"></aside>
+  </div>
+</article>
 </section>
 <dialog id="instDlg" class="t-dlg"><div class="t-head"><b id="instDlgT"></b><button id="instDlgX">بستن ×</button></div><div id="instDlgB" class="t-body"></div></dialog>
 
@@ -511,7 +582,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
   };
 
   const GROUPS = {LME:'بورس فلزات لندن', CHN:'چین · شانگهای · SMM', RAW:'مواد اولیه و حمل', PRM:'پریمیوم فیزیکی', MAC:'کلان و ارز', IRN:'ایران', EQT:'سهام تولیدکنندگان', DRV:'شاخص‌های محاسباتی زنده'};
-  const SRC_PRIORITY = {BBG:1, GATEWAY:2, WESTMETALL:3, SHFE:3, ECB:4, TREASURY:4, TGJU:4, CNBC:4, YAHOO:5, NAVASAN:4, CSV:4, HTTP:5, MANUAL:6, SIM:8, SNAPSHOT:9};
+  const SRC_PRIORITY = {BBG:1, GATEWAY:2, WESTMETALL:3, METALCHARTS:3, SHFE:3, ECB:4, TREASURY:4, TGJU:4, CNBC:4, YAHOO:5, NAVASAN:4, CSV:4, HTTP:5, MANUAL:6, SIM:8, SNAPSHOT:9};
   const FRESH = {rt:5*60e3, d:4*DAY, w:10*DAY, m:40*DAY, q:100*DAY};
 
   // Registry rules (thresholds transcribed from the file's 17-field register; ‘pct’ rules use daily history).
@@ -780,7 +851,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
   const COMMANDS = {
     WEI:'live', MON:'live', TOP:'live', GP:'live', CURVE:'curve', FWD:'curve', CRV:'curve', ARB:'curve', SPRD:'curve',
     MRG:'margin', MARGIN:'margin', BE:'margin', ALRT:'alerts', ALERT:'alerts', EVTS:'alerts', CAL:'alerts', N:'news', NEWS:'news', TOP_NEWS:'news',
-    CONN:'conn', DATA:'conn', DQ:'conn', SRC:'conn', MAP:'map', NET:'map', REG:'register', SIG:'live', DESK:'desk', AUD:'audit', EV:'evidence', LAB:'lab', MOD:'models', HELP:'help', H:'help'
+    CONN:'conn', DATA:'conn', DQ:'conn', SRC:'conn', MAP:'map', NET:'map', LIVEGRAPH:'livegraph', LGRAPH:'livegraph', GRAPH:'livegraph', REG:'register', SIG:'live', DESK:'desk', AUD:'audit', EV:'evidence', LAB:'lab', MOD:'models', HELP:'help', H:'help'
   };
   function parseCommand(raw) {
     const s = String(raw || '').trim().replace(/<GO>$/i, '').trim(); if (!s) return null;
@@ -896,7 +967,7 @@ document.addEventListener('DOMContentLoaded', function () {
     raf = 0; S.computeDerived();
     const ids = [...dirty]; dirty.clear();
     for (const id of ids) { updateRow(id); updateTape(id); patchNode(id); checkUserAlerts(id); }
-    if (ids.length) { renderStats(); scheduleHeavy(); }
+    if (ids.length) { renderStats(); scheduleHeavy(); if (window.ALX_LIVEGRAPH) window.ALX_LIVEGRAPH.onUpdate(); }
   }
   let heavyT = 0;
   function scheduleHeavy() { if (heavyT) return; heavyT = setTimeout(() => { heavyT = 0; evalSignals(); refreshVisible(); }, 700); }
@@ -910,6 +981,7 @@ document.addEventListener('DOMContentLoaded', function () {
       if (v === 'alerts') { renderAlertLog(); renderRules(); renderSessions(); renderEvents(); }
       if (v === 'conn') { renderConn(); renderDQLog(); }
       if (v === 'news') renderNews();
+      if (v === 'livegraph' && window.ALX_LIVEGRAPH) window.ALX_LIVEGRAPH.render();
       if (v === 'register') augmentRegister();
     } catch (e) { S.note('err', 'خطای نمایش: ' + e.message); if (window.console) console.error(e); }
   }
@@ -1358,7 +1430,7 @@ document.addEventListener('DOMContentLoaded', function () {
   let NEWS = LS.get('alx.news.v2', []), newsTag = 'ALL';
   const NTAGS = {LME:/\bLME\b|London Metal/i, SHFE:/SHFE|Shanghai|China|چین/i, AO:/alumina|bauxite|آلومینا|بوکسیت/i, IRN:/Iran|ایران|\bIME\b|Tehran/i, SAN:/sanction|OFAC|تحریم|tariff|Section 232|CBAM/i, LOG:/freight|shipping|Hormuz|vessel|کرایه|هرمز/i, MAC:/\bFed\b|dollar|DXY|PMI|inflation|yuan/i};
   const NTL = {ALL:'همه', LME:'LME', SHFE:'چین/SHFE', AO:'آلومینا/بوکسیت', IRN:'ایران', SAN:'تحریم/تعرفه', LOG:'حمل', MAC:'کلان'};
-  function mergeNews(items) { const seen = new Set(NEWS.map(n => n.url || n.title)); let add = 0; for (const n of items) { const k = n.url || n.title; if (!k || seen.has(k)) continue; seen.add(k); NEWS.push({t:A.toMs(n.t) || Date.now(), title:String(n.title || ''), src:n.src || '', url:/^https?:\/\//.test(n.url || '') ? n.url : '', sum:n.summary || ''}); add++; } NEWS.sort((a, b) => b.t - a.t); NEWS = NEWS.slice(0, 400); LS.set('alx.news.v2', NEWS); if (add && visiblePane() === 'news') renderNews(); }
+  function mergeNews(items) { const seen = new Set(NEWS.map(n => n.url || n.title)); let add = 0; for (const n of items) { const k = n.url || n.title; if (!k || seen.has(k)) continue; seen.add(k); NEWS.push({t:A.toMs(n.t) || Date.now(), title:String(n.title || ''), src:n.src || '', url:/^https?:\/\//.test(n.url || '') ? n.url : '', sum:n.summary || ''}); add++; } NEWS.sort((a, b) => b.t - a.t); NEWS = NEWS.slice(0, 400); LS.set('alx.news.v2', NEWS); if (add && visiblePane() === 'news') renderNews(); if (add && window.ALX_LIVEGRAPH) window.ALX_LIVEGRAPH.onUpdate(); }
   function renderNews() {
     $('newsChips').innerHTML = Object.entries(NTL).map(([k, l]) => `<button class="chip ${newsTag === k ? 'on' : ''}" data-ntag="${k}">${H(l)}</button>`).join('');
     const q = ($('newsQ').value || '').toLowerCase(), kws = CFG.keywords.split(',').map(s => s.trim()).filter(Boolean), re = kws.length ? new RegExp('(' + kws.map(k => H(k).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi') : null;
@@ -1429,7 +1501,7 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   // ---------- Skin
-  function applySkin() { document.documentElement.dataset.skin = CFG.skin; if (CFG.skin === 'terminal' && typeof window.setAtlasAppearance === 'function' && document.documentElement.dataset.theme !== 'dark') window.setAtlasAppearance('dark'); try { if (typeof graphStyles === 'function') graphStyles(); } catch (e) { /* graph hidden */ } }
+  function applySkin() { document.documentElement.dataset.skin = CFG.skin; if (CFG.skin === 'terminal' && typeof window.setAtlasAppearance === 'function' && document.documentElement.dataset.theme !== 'dark') window.setAtlasAppearance('dark'); try { if (typeof graphStyles === 'function') graphStyles(); } catch (e) { /* graph hidden */ } if (window.ALX_LIVEGRAPH) window.ALX_LIVEGRAPH.onTheme(); }
 
   // ---------- Events wiring
   document.addEventListener('click', e => {
@@ -1514,7 +1586,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // ---------- Boot
   function boot() {
-    const prevTheme = window.onAtlasTheme; window.onAtlasTheme = function (th, mode) { if (th === 'light' && CFG.skin === 'terminal') { CFG.skin = 'atlas'; saveCfg(); document.documentElement.dataset.skin = 'atlas'; $('skinSel').value = 'atlas'; } if (typeof prevTheme === 'function') prevTheme(th, mode); };
+    const prevTheme = window.onAtlasTheme; window.onAtlasTheme = function (th, mode) { if (th === 'light' && CFG.skin === 'terminal') { CFG.skin = 'atlas'; saveCfg(); document.documentElement.dataset.skin = 'atlas'; $('skinSel').value = 'atlas'; } if (typeof prevTheme === 'function') prevTheme(th, mode); if (window.ALX_LIVEGRAPH) window.ALX_LIVEGRAPH.onTheme(); };
     applySkin(); buildTape(); buildWEI(); buildGPControls(); wire(); renderStats(); renderLights(); renderClocks(); renderSrcLinks(); fixLabels();
     Object.keys(S.q).forEach(patchNode); evalSignals();
     setInterval(renderClocks, 20e3); setInterval(() => { if (visiblePane() === 'alerts') renderSessions(); }, 30e3);
@@ -1523,7 +1595,7 @@ document.addEventListener('DOMContentLoaded', function () {
     goTab('live');
     ecbStart(); cuStart(); if (CFG.sim) simSet(true); if (CFG.gwAuto) gwConnect(); else setConn('GW', 'off', 'اتصال خودکار خاموش است');
   }
-  window.ALX_UI = {S, CFG, feed, runCmd, openInst, selectInst, gwConnect, gwClose, simSet, fireAlert, refreshVisible, _gw:gwHandle, _flush:flush, _toLab:toLab, _augment:augmentRegister};
+  window.ALX_UI = {A, M, GW, S, CFG, feed, runCmd, openInst, selectInst, gwConnect, gwClose, simSet, fireAlert, refreshVisible, getNews:() => NEWS, getAlerts:() => ALOG, getRules:() => RULESU, evalReg:() => A.RULES.map(rule => ({rule, ev:A.evalRule(rule, S)})), _gw:gwHandle, _flush:flush, _toLab:toLab, _augment:augmentRegister};
   boot();
 });
 </script>
@@ -1650,4 +1722,4 @@ async function saveWithFont(blob){if(blob.size>1000000||blob.size<2000)throw Err
 $('fontSave').onclick=async()=>{try{fStatus.textContent='در حال دریافت قلم؛ اطلاعات بازار ارسال نمی‌شود…';let r=await fetch(fontURL,{credentials:'omit',referrerPolicy:'no-referrer'});if(!r.ok)throw Error('خطا در دریافت قلم');await saveWithFont(await r.blob())}catch(e){fStatus.textContent='امکان ساخت نسخهٔ توکار نبود: '+e.message+' • فایل رسمی Vazirmatn[wght].woff2 را انتخاب کنید.'}};$('fontPick').onchange=async(e)=>{try{let f=e.target.files[0];if(f)await saveWithFont(f)}catch(x){fStatus.textContent=x.message}};
 
 window.onAtlasTheme=function(th,m){$('themeMode').value=m;graphStyles();applyCam()};$('themeMode').value=document.documentElement.dataset.appearance||'system';$('themeMode').onchange=()=>window.setAtlasAppearance($('themeMode').value);
-</script></body></html>
+</script><script src="/vendor/cytoscape.min.js"></script><script src="/live-graph.js"></script></body></html>

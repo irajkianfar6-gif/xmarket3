@@ -7,6 +7,7 @@ export const SRC_PRIORITY: Record<string, number> = {
   BBG: 1,
   GATEWAY: 2,
   WESTMETALL: 3,
+  METALCHARTS: 3,
   SHFE: 3,
   ECB: 4,
   TREASURY: 4,
