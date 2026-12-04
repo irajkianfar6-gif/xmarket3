@@ -1,0 +1,157 @@
+# ALX Gateway v2 — configuration
+# Secrets can be supplied as environment variables instead of this file:
+#   ALX_NAVASAN_KEY, ALX_<NAME> (usable as {name} placeholders in http endpoint URLs)
+log_level: INFO
+
+server:
+  host: 127.0.0.1          # keep on localhost: Bloomberg Desktop API data must not be redistributed
+  port: 8765
+  token: ""                # optional shared token (dashboard: CONN tab → توکن; REST: header X-ALX-Token)
+  flush_ms: 250            # tick coalescing interval for WebSocket broadcast
+  cors_origins: ["*"]      # a dashboard opened from file:// sends Origin "null"
+
+storage:
+  sqlite: alx.db
+  tick_retention_days: 30
+
+quality:
+  max_future_seconds: 600
+  default_jump_pct: 8      # per-instrument 'jump' below overrides; a jump is quarantined until a consistent tick confirms it
+
+adapters:
+  bloomberg:
+    enabled: true          # needs: Terminal running & logged in (Desktop API) or B-PIPE host/port + auth_options
+    host: localhost
+    port: 8194
+    # auth_options: "AuthenticationMode=APPLICATION_ONLY;ApplicationAuthenticationType=APPNAME_AND_KEY;ApplicationName=..."
+    ref_poll_seconds: 300  # reference-data poll for daily series (stocks, indices) and the LME monthly chain
+    history_days: 400      # HistoricalDataRequest PX_LAST backfill at start-up
+    curve: true
+    curve_months: 27       # LA<MC><YY> Comdty chain (LME trading-symbols guide)
+  westmetall:
+    enabled: true          # public LME cash-settlement / 3-month / stock table; be polite (≥ 15 min)
+    interval_seconds: 1800
+  shfe:
+    enabled: true          # Sina Finance SHFE AL0/AO0 futures + Eastmoney AO_WARRANT (keyless)
+    interval_seconds: 60
+  ecb:
+    enabled: true          # ECB reference rates via api.frankfurter.dev (keyless)
+    interval_seconds: 1800
+    history_days: 400
+  treasury:
+    enabled: true          # Official US Dept. of Treasury daily 10Y yield curve CSV (keyless)
+    interval_seconds: 3600
+  bdi:
+    enabled: true          # Baltic Dry Index (.BADI) via CNBC public quote feed (keyless)
+    interval_seconds: 1800
+  tgju:
+    enabled: true          # TGJU Iranian FX (IRR_FREE & IRR_CEX in Toman IRT, keyless)
+    interval_seconds: 600
+    scale: 0.1
+    map:
+      price_dollar_rl: IRR_FREE
+      ice_transfer_usd_sell: IRR_CEX
+  navasan:
+    enabled: false         # Iranian rial rates — get a key from navasan.tech; free tier ≈120 calls/month → keep ≥ 6 h
+    api_key: ""
+    interval_seconds: 21600
+    url: http://api.navasan.tech/latest/
+    map:                   # navasan item → instrument id (check item names in your Navasan plan)
+      usd_sell: IRR_FREE
+  yahoo:
+    enabled: true          # keyless public Yahoo Finance chart feed (delayed) + 1y daily history
+    interval_seconds: 180
+    scale:
+      MWP: 100             # COMEX AUP=F quotes in USD/lb -> convert to USc/lb
+    symbols:
+      DXY: DX-Y.NYB
+      BRENT: BZ=F
+      EURUSD: EURUSD=X
+      USDCNY: CNY=X
+      UST10: ^TNX
+      MWP: AUP=F
+      EUA: CO2.L
+      EQ_AA: AA
+      EQ_CENX: CENX
+      EQ_NHY: NHY.OL
+      EQ_RUSAL: 0486.HK
+      EQ_CHALCO: 2600.HK
+      EQ_HONGQ: 1378.HK
+      EQ_S32: S32.AX
+  http:
+    enabled: false
+    endpoints: []
+    # - name: mydxy
+    #   url: "https://example.com/api/quote?symbol=DXY&key={mykey}"   # {mykey} ← env ALX_MYKEY
+    #   interval_seconds: 300
+    #   map: [{id: DXY, path: data.0.close, scale: 1, cad: rt}]
+  csv:
+    enabled: true          # drop CSV/XLSX files here: plant data, broker sheets, Bloomberg Excel (BDH) exports
+    folder: drop
+    scan_seconds: 10
+  rss:
+    enabled: true
+    interval_seconds: 600
+    include_keywords: [alumin, bauxite, LME, SHFE, smelter, Baltic, آلومینیوم, آلومینا, بوکسیت]
+    feeds:
+      - {name: "Google News · LME aluminium", url: "https://news.google.com/rss/search?q=LME+aluminium&hl=en-US&gl=US&ceid=US:en"}
+      - {name: "Google News · alumina China", url: "https://news.google.com/rss/search?q=alumina+China+price&hl=en-US&gl=US&ceid=US:en"}
+      - {name: "Google News · bauxite & freight", url: "https://news.google.com/rss/search?q=bauxite+OR+alumina+OR+%22Baltic+Dry%22&hl=en-US&gl=US&ceid=US:en"}
+      - {name: "Google News · آلومینیوم", url: "https://news.google.com/rss/search?q=%D8%A2%D9%84%D9%88%D9%85%DB%8C%D9%86%DB%8C%D9%88%D9%85&hl=fa&gl=IR&ceid=IR:fa"}
+      - {name: "Mining.com", url: "https://www.mining.com/feed/"}
+  simulator:
+    enabled: false         # random walk for testing the pipeline — never enable in production
+
+alerts:                    # server-side rules keep running when no dashboard is open
+  cooldown_minutes: 30
+  webhooks: []             # e.g. Teams/Slack/Mattermost incoming-webhook URLs (POST {"text": ...})
+  telegram: {}             # {bot_token: "...", chat_id: "..."}
+  rules:
+    - {id: LME_3M, op: "<", x: 2750, msg: "SL-26 زرد"}
+    - {id: LME_STOCK, op: "<", x: 200000, msg: "SL-09 تنگی شدید"}
+
+# Instrument catalog — ids must match the dashboard. bbg_mode: sub = real-time subscription, ref = reference-data poll.
+# 'verified: true' = symbol confirmed by the LME trading-symbols guide; all others must be checked on the Terminal (SECF / FLDS).
+instruments:
+  - {id: LME_3M, unit: "USD/t", freq: rt, jump: 6, bbg: "LMAHDS03 Comdty", bbg_mode: sub, verified: true}   # LME آلومینیوم ۳ماهه
+  - {id: LME_CASH, unit: "USD/t", freq: rt, jump: 8, bbg: "LMAHDY Comdty", bbg_mode: sub, verified: true}   # LME نقدی (Cash)
+  - {id: LME_15M, unit: "USD/t", freq: rt, jump: 6, bbg: "LMAHDS15 Comdty", bbg_mode: sub, verified: true}   # LME ۱۵ماهه
+  - {id: LME_DEC27, unit: "USD/t", freq: rt, jump: 6, bbg: "LAZ27 Comdty", bbg_mode: sub, verified: true}   # LME دسامبر ۲۰۲۷
+  - {id: LME_STOCK, unit: "t", freq: d, jump: 15, bbg: "NLSCA Index", bbg_mode: ref, verified: false}   # موجودی کل LME
+  - {id: LME_CANCEL, unit: "t", freq: d, jump: 60, bbg: "NLFCA Index", bbg_mode: ref, verified: false}   # وارانت ابطال‌شده LME
+  - {id: SHFE_AL, unit: "CNY/t", freq: rt, jump: 6, bbg: "AA1 Comdty", bbg_mode: sub, verified: false}   # SHFE آلومینیوم (اصلی)
+  - {id: SHFE_AO, unit: "CNY/t", freq: rt, jump: 8, bbg: "AOA1 Comdty", bbg_mode: sub, verified: false}   # SHFE آلومینا (اصلی)
+  - {id: CN_SPOT, unit: "CNY/t", freq: d, jump: 6}   # نقدی شمش A00 چین
+  - {id: SMM_AO, unit: "CNY/t", freq: d, jump: 8}   # شاخص آلومینای SMM
+  - {id: AO_BASIS, unit: "CNY/t", freq: d, jump: 400}   # مبنای آلومینا (اسپات−آتی)
+  - {id: AO_WARRANT, unit: "t", freq: d, jump: 40}   # وارانت آلومینای SHFE
+  - {id: CN_AO_STOCK, unit: "Mt", freq: w, jump: 20}   # موجودی کل آلومینای چین
+  - {id: SHFE_STOCK, unit: "t", freq: w, jump: 40}   # موجودی آلومینیوم SHFE
+  - {id: CN_PREM, unit: "CNY/t", freq: d, jump: 300}   # پریمیوم اسپات چین مرکزی
+  - {id: WA_FOB, unit: "USD/t", freq: d, jump: 10}   # آلومینا FOB غرب استرالیا
+  - {id: AUS_FRT, unit: "USD/t", freq: w, jump: 30}   # کرایه آلومینا استرالیا–چین
+  - {id: BAUX_CIF, unit: "USD/t", freq: w, jump: 15}   # بوکسیت CIF واردات چین
+  - {id: BAUX_FOB, unit: "USD/dmt", freq: w, jump: 15}   # بوکسیت FOB گینه
+  - {id: GUINEA_SHIP, unit: "Mt/w", freq: w, jump: 50}   # حمل هفتگی بوکسیت گینه
+  - {id: ANODE_TENDER, unit: "CNY/t", freq: m, jump: 20}   # تندر آند پخته شاندونگ
+  - {id: BDI, unit: "pt", freq: d, jump: 25, bbg: "BDIY Index", bbg_mode: ref, verified: false}   # شاخص بالتیک (BDI)
+  - {id: ROT_DP, unit: "USD/t", freq: w, jump: 25}   # پریمیوم روتردام DP
+  - {id: ROT_DUP, unit: "USD/t", freq: w, jump: 25}   # پریمیوم روتردام DUP
+  - {id: MWP, unit: "USc/lb", freq: d, jump: 15}   # پریمیوم میدوست آمریکا
+  - {id: MJP, unit: "USD/t", freq: q, jump: 40}   # پریمیوم ژاپن (MJP فصلی)
+  - {id: USDCNY, unit: "CNY", freq: rt, jump: 3, bbg: "USDCNY Curncy", bbg_mode: sub, verified: false}   # دلار/یوان
+  - {id: DXY, unit: "idx", freq: rt, jump: 3, bbg: "DXY Curncy", bbg_mode: sub, verified: false}   # شاخص دلار DXY
+  - {id: EURUSD, unit: "USD", freq: rt, jump: 3, bbg: "EURUSD Curncy", bbg_mode: sub, verified: false}   # یورو/دلار
+  - {id: BRENT, unit: "USD/bbl", freq: rt, jump: 10, bbg: "CO1 Comdty", bbg_mode: sub, verified: false}   # نفت برنت (ماه اول)
+  - {id: UST10, unit: "%", freq: rt, jump: 15, bbg: "USGG10YR Index", bbg_mode: sub, verified: false}   # بازده خزانه ۱۰ساله آمریکا
+  - {id: EUA, unit: "EUR/t", freq: rt, jump: 12, bbg: "MO1 Comdty", bbg_mode: sub, verified: false}   # کربن اروپا EUA
+  - {id: IRR_FREE, unit: "IRT", freq: d, jump: 12}   # دلار بازار آزاد
+  - {id: IRR_CEX, unit: "IRT", freq: d, jump: 12}   # حواله مرکز مبادله
+  - {id: IME_AL, unit: "IRT/kg", freq: w, jump: 15}   # شمش بورس کالای ایران
+  - {id: EQ_AA, unit: "USD", freq: rt, jump: 20, bbg: "AA US Equity", bbg_mode: sub, verified: false}   # Alcoa
+  - {id: EQ_CENX, unit: "USD", freq: rt, jump: 25, bbg: "CENX US Equity", bbg_mode: sub, verified: false}   # Century Aluminum
+  - {id: EQ_NHY, unit: "NOK", freq: rt, jump: 20, bbg: "NHY NO Equity", bbg_mode: sub, verified: false}   # Norsk Hydro
+  - {id: EQ_RUSAL, unit: "HKD", freq: rt, jump: 25, bbg: "486 HK Equity", bbg_mode: sub, verified: false}   # Rusal
+  - {id: EQ_CHALCO, unit: "HKD", freq: rt, jump: 25, bbg: "2600 HK Equity", bbg_mode: sub, verified: false}   # Chalco
+  - {id: EQ_HONGQ, unit: "HKD", freq: rt, jump: 25, bbg: "1378 HK Equity", bbg_mode: sub, verified: false}   # China Hongqiao
+  - {id: EQ_S32, unit: "AUD", freq: rt, jump: 25, bbg: "S32 AU Equity", bbg_mode: sub, verified: false}   # South32
