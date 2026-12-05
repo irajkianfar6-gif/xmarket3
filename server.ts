@@ -8,11 +8,13 @@ import { WebSocketServer } from 'ws';
 import {
   buildAdapters,
   ExchangeRateApiAdapter,
+  FinancialNewsAdapter,
   MetalChartsAdapter,
   supervise,
 } from './src/adapters.ts';
 import type { GatewayConfig } from './src/hub.ts';
 import { Hub, VERSION, utcnow } from './src/hub.ts';
+import { computeRollingSentiment, scoreHeadlineSentiment } from './src/utils/sentiment.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -153,8 +155,178 @@ export function createGatewayServer(cfg: GatewayConfig) {
   });
 
   app.get('/api/news', (req, res) => {
-    const limit = Number(req.query.limit ?? 100);
-    res.json({ items: hub.store.news(Number.isFinite(limit) ? limit : 100) });
+    const rawLimit = Number(req.query.limit ?? 100);
+    const limit = Number.isFinite(rawLimit) ? Math.min(300, Math.max(1, Math.round(rawLimit))) : 100;
+    res.json({ items: hub.store.news(limit) });
+  });
+
+  app.get('/api/news/events', async (req, res) => {
+    const rawDays = Number(req.query.days ?? 30);
+    const days = Number.isFinite(rawDays) ? Math.min(180, Math.max(1, Math.round(rawDays))) : 30;
+    const rawLimit = Number(req.query.limit ?? 40);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.round(rawLimit))) : 40;
+    const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const rawSent = String(req.query.sentiment || 'all').toLowerCase();
+    const sentimentFilter =
+      rawSent === 'bull' || rawSent === 'bear' || rawSent === 'neutral' ? rawSent : 'all';
+
+    const fnAdapter = adapters.financialnews;
+    const meta =
+      fnAdapter instanceof FinancialNewsAdapter
+        ? await fnAdapter.pullNow(refresh)
+        : {
+            newsApiConfigured: false,
+            providers: ['Google News / Mining.com RSS'],
+            lastFetchAt: null,
+            fetchedCount: 0,
+          };
+
+    const rawItems = hub.store.news(260);
+    const cutoffMs = Date.now() - days * 86400_000;
+
+    // Build daily LME_3M lookup for same-day price move correlation
+    const histRows = hub.store.history('LME_3M', Math.max(days + 15, 60));
+    const datePrices = new Map<string, number>();
+    const orderedDates: string[] = [];
+    for (const [d, p] of histRows) {
+      if (Number.isFinite(p) && p > 0) {
+        datePrices.set(d, p);
+        orderedDates.push(d);
+      }
+    }
+    const mcAdapter = adapters.metalcharts;
+    const mcLatest =
+      mcAdapter instanceof MetalChartsAdapter ? (await mcAdapter.getAluminiumData(false)).latest : null;
+    if (mcLatest && Number.isFinite(mcLatest.price)) {
+      const ld = mcLatest.timestamp.slice(0, 10);
+      if (!datePrices.has(ld)) orderedDates.push(ld);
+      datePrices.set(ld, mcLatest.price);
+    }
+    orderedDates.sort();
+
+    const highImpactRe =
+      /\b(lme|tariff|sanction|smelter|outage|bauxite|alumina|shfe|fed|interest rate|cbam|china|guinea|alcoa|century aluminum|rusal|inventory|warrant|shortage|deficit)\b|آلومینیوم|آلومینا|بوکسیت|تعرفه|تحریم|لندن|شانگهای/i;
+
+    const classifyCategory = (txt: string): string => {
+      if (/\b(tariff|sanction|cbam|policy|ban|tax|export|duty|eu|regulation)\b|تعرفه|تحریم/i.test(txt)) {
+        return 'policy';
+      }
+      if (/\b(smelter|outage|strike|bauxite|alumina|guinea|supply|production|warrant|inventory|warehouse|freight|baltic)\b|بوکسیت|آلومینا|تولید|انبار/i.test(txt)) {
+        return 'supply';
+      }
+      if (/\b(fed|dollar|dxy|rate|inflation|oil|brent|energy|power|china|gdp|economy)\b|دلار|نفت|انرژی|چین/i.test(txt)) {
+        return 'macro';
+      }
+      if (/\b(alcoa|century|hydro|rusal|chalco|hongqiao|rio|south32|earnings|stock)\b/i.test(txt)) {
+        return 'company';
+      }
+      return 'market';
+    };
+
+    const safeUrl = (raw: unknown): string => {
+      if (typeof raw !== 'string') return '';
+      try {
+        const u = new URL(raw.trim());
+        return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : '';
+      } catch {
+        return '';
+      }
+    };
+
+    const events: Array<{
+      id: string;
+      title: string;
+      src: string;
+      url: string;
+      publishedAt: string;
+      date: string;
+      tsMs: number;
+      sentiment: 'bull' | 'bear' | 'neutral';
+      sentimentScore: number;
+      sentimentIndex: number;
+      matchedTerms: string[];
+      impact: 'high' | 'medium' | 'low';
+      category: string;
+      priceOnDate: number | null;
+      priceDeltaPct: number | null;
+    }> = [];
+
+    const seen = new Set<string>();
+    for (const item of rawItems) {
+      const title = String(item.title || '').trim();
+      if (!title) continue;
+      const ms = Date.parse(String(item.t || ''));
+      if (!Number.isFinite(ms) || ms < cutoffMs) continue;
+      const url = safeUrl(item.url);
+      const dedupeKey = url || `${title.toLowerCase().slice(0, 80)}|${Math.floor(ms / 3600_000)}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const summaryTxt = String(item.summary || '');
+      const fullTxt = `${title} ${summaryTxt}`;
+      const scored = scoreHeadlineSentiment(title, summaryTxt);
+      const sentiment = scored.label;
+      if (sentimentFilter !== 'all' && sentiment !== sentimentFilter) continue;
+
+      const isHigh = highImpactRe.test(fullTxt) && Math.abs(scored.score) >= 0.28;
+      const isMed = highImpactRe.test(fullTxt) || Math.abs(scored.score) >= 0.14;
+      const impact: 'high' | 'medium' | 'low' = isHigh ? 'high' : isMed ? 'medium' : 'low';
+      const date = new Date(ms).toISOString().slice(0, 10);
+
+      // Correlate with closest trading day on or before date
+      let matchIdx = -1;
+      for (let i = orderedDates.length - 1; i >= 0; i--) {
+        if (orderedDates[i] <= date) {
+          matchIdx = i;
+          break;
+        }
+      }
+      const priceOnDate = matchIdx >= 0 ? (datePrices.get(orderedDates[matchIdx]) ?? null) : null;
+      const prevPrice = matchIdx >= 1 ? (datePrices.get(orderedDates[matchIdx - 1]) ?? null) : null;
+      const priceDeltaPct =
+        priceOnDate !== null && prevPrice !== null && prevPrice > 0
+          ? Number((((priceOnDate - prevPrice) / prevPrice) * 100).toFixed(2))
+          : null;
+
+      events.push({
+        id: `${ms}-${Buffer.from(title.slice(0, 48)).toString('base64url').slice(0, 12)}`,
+        title,
+        src: String(item.src || 'RSS').slice(0, 48),
+        url,
+        publishedAt: new Date(ms).toISOString(),
+        date,
+        tsMs: ms,
+        sentiment,
+        sentimentScore: scored.score,
+        sentimentIndex: scored.index,
+        matchedTerms: scored.matchedTerms,
+        impact,
+        category: classifyCategory(fullTxt),
+        priceOnDate,
+        priceDeltaPct,
+      });
+    }
+
+    events.sort((a, b) => b.tsMs - a.tsMs);
+    const sliced = events.slice(0, limit);
+    const rollingSentiment = computeRollingSentiment(events, 20);
+    const summary = {
+      total: events.length,
+      bull: events.filter((e) => e.sentiment === 'bull').length,
+      bear: events.filter((e) => e.sentiment === 'bear').length,
+      neutral: events.filter((e) => e.sentiment === 'neutral').length,
+      highImpact: events.filter((e) => e.impact === 'high').length,
+      avgScore: rollingSentiment.rollingScore,
+    };
+
+    res.json({
+      days,
+      fetchedAt: new Date().toISOString(),
+      meta,
+      summary,
+      rollingSentiment,
+      events: sliced,
+    });
   });
 
   app.get('/api/metalcharts/aluminium', async (req, res) => {

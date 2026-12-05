@@ -156,11 +156,30 @@ mark{background:#ff9f1c44;color:inherit;padding:0 2px;border-radius:2px}
 .lg-layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:12px;padding:10px;align-items:start}
 .lg-stage{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--surface)}
 #lgCanvas{width:100%;height:640px;position:relative;direction:ltr}
+.lg-canvas-wrap{position:relative;width:100%;height:640px;overflow:hidden}
+.lg-flow-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:8}
+.lg-flow-hud{position:absolute;top:10px;right:10px;z-index:9;max-width:min(440px,calc(100% - 20px));background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:6px 10px;font-size:11.5px;pointer-events:none;opacity:.94;box-shadow:0 4px 16px rgba(0,0,0,.22);direction:rtl}
+.lg-flow-hud-item{display:flex;align-items:center;gap:6px;line-height:1.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lg-flow-dot{width:8px;height:8px;border-radius:50%;flex:none}
 .lg-legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:7px 12px;border-top:1px solid var(--line);background:var(--panel2);font-size:11.5px;color:var(--muted)}
 .lg-legend span{display:inline-flex;align-items:center;gap:5px}
 .lg-dot{display:inline-block;width:10px;height:10px;border-radius:2px;border:2px solid currentColor}
 .lg-inspect{border:1px solid var(--line);border-radius:4px;padding:10px;background:var(--surface);max-height:688px;overflow:auto}
-@media(max-width:1100px){.lg-layout{grid-template-columns:1fr}.lg-inspect{max-height:none}#lgCanvas{height:520px}}
+/* Recharts news-event ripple animations */
+.mc-dot-core{transition:r 240ms cubic-bezier(.22,1,.36,1),fill 240ms ease,stroke-width 240ms ease,opacity 220ms ease}
+.mc-dot-news{cursor:pointer}
+.mc-ripple-ring{transform-box:fill-box;transform-origin:center;animation:mcNewsRipple 2.6s cubic-bezier(.16,1,.3,1) infinite;pointer-events:none}
+.mc-ripple-burst{transform-box:fill-box;transform-origin:center;animation:mcNewsRippleBurst 1.35s cubic-bezier(.16,1,.3,1) 3 forwards;pointer-events:none}
+.mc-ripple-burst-d1{animation-delay:0ms}
+.mc-ripple-burst-d2{animation-delay:240ms}
+.mc-ripple-burst-d3{animation-delay:480ms}
+@keyframes mcNewsRipple{0%{transform:scale(1);opacity:.72;stroke-width:2}70%{transform:scale(2.8);opacity:.12;stroke-width:1.1}100%{transform:scale(3.3);opacity:0;stroke-width:.6}}
+@keyframes mcNewsRippleBurst{0%{transform:scale(.95);opacity:.95;stroke-width:2.8}60%{transform:scale(4.2);opacity:.3;stroke-width:1.4}100%{transform:scale(5.4);opacity:0;stroke-width:.5}}
+.mc-news-card{transition:border-color 220ms ease,background-color 220ms ease,transform 200ms ease}
+.mc-news-card:hover{transform:translateY(-1px)}
+.mc-news-card-fresh{animation:mcNewsCardIn 520ms cubic-bezier(.22,1,.36,1)}
+@keyframes mcNewsCardIn{0%{opacity:0;transform:translateY(-6px)}100%{opacity:1;transform:translateY(0)}}
+@media(max-width:1100px){.lg-layout{grid-template-columns:1fr}.lg-inspect{max-height:none}#lgCanvas,.lg-canvas-wrap{height:520px}}
 </style><script id="alx-skin-boot">(function(){var d=document.documentElement,s='terminal';try{var c=JSON.parse(localStorage.getItem('alx.cfg.v2')||'{}');if(c.skin)s=c.skin}catch(e){}d.dataset.skin=s;if(s==='terminal')d.dataset.theme='dark'})();</script><body><div id="termbar"><div class="tb-row"><span class="tb-brand">ALX<b>TERMINAL</b></span><div class="tb-cmd"><span>⟩</span><input id="cmd" list="cmdList" autocomplete="off" spellcheck="false" dir="ltr" aria-label="خط فرمان" placeholder="LMAHDS03 Comdty GP · CURVE · ARB · MRG · ALRT LME_3M &lt; 2750 · HELP   ( / )"><datalist id="cmdList"></datalist></div><div id="connLights" class="tb-lights" aria-live="polite"></div><div id="clocks" class="tb-clocks"></div><div class="tb-sets"><select id="skinSel" aria-label="پوسته"><option value="terminal">پوستهٔ ترمینال</option><option value="atlas">پوستهٔ اطلس</option></select><select id="digitSel" aria-label="نوع ارقام"><option value="en">0-9</option><option value="fa">۰-۹</option></select></div></div><div id="tape" class="tb-tape" dir="ltr" aria-label="نوار قیمت"><div class="tape-in" id="tapeIn"></div></div></div><div id="simBanner" hidden>حالت شبیه‌سازی فعال است — اعداد با برچسب SIM واقعی نیستند و ذخیره نمی‌شوند.</div><header><div class="wrap"><div class="eyebrow"><span>اطلس فلزات پایه &nbsp; / &nbsp; میز تحلیل بازرگانی</span><b class="eng">MARKET INTELLIGENCE &nbsp; / &nbsp; LIVE TERMINAL &nbsp; / &nbsp; NETWORK EXPLORER</b><label class="theme-control"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>ظاهر داشبورد <select id="themeMode" aria-label="تم کل داشبورد"><option value="system">مطابق دستگاه</option><option value="light">روشن</option><option value="dark">تیره</option></select></label></div><div class="mast"><div><h1>رصدخانهٔ قیمت و حاشیهٔ آلومینیوم</h1><p>خرید از چین، تولید در ایران و قیمت‌گذاری جهانی • پایش لحظه‌ای بازار با اتصال به بلومبرگ و منابع عمومی، شبکهٔ متغیرها، شواهد و مدل‌های مالی در یک ترمینال.</p></div><div class="atom" dir="ltr"><sup>13</sup> Al</div></div></div></header><main class="wrap"><noscript>برای نمایش گراف تعاملی، فایل را در مرورگری با JavaScript فعال باز کنید.</noscript><div class="stats" id="stats"></div><nav class="tabs" aria-label="بخش‌های داشبورد"><button data-tab="live" class="tl">ترمینال زنده</button><button data-tab="curve" class="tl">منحنی و آربیتراژ</button><button data-tab="margin" class="tl">حاشیهٔ زنده</button><button data-tab="alerts" class="tl">هشدار و تقویم<span id="alertDot" class="alert-dot" hidden></span></button><button data-tab="news" class="tl">اخبار</button><button data-tab="conn" class="tl">اتصالات داده</button><button data-tab="livegraph" class="tl">گراف هوشمند زنده</button><span class="tabsep" aria-hidden="true"></span><button data-tab="desk">میز تحلیل</button><button data-tab="map">شبکهٔ روابط</button><button data-tab="register">رجیستر شاخص‌ها</button><button data-tab="models">آبشار و سناریو</button><button data-tab="audit">تطبیق منابع</button><button data-tab="evidence">دفتر شواهد</button><button data-tab="lab">همبستگی</button><button data-tab="data">جداول مبنای ۰۰۲</button><button data-tab="guide">روش و پایش</button></nav>
 <section id="live" class="pane" hidden>
 <div class="lv-grid">
@@ -267,19 +286,32 @@ mark{background:#ff9f1c44;color:inherit;padding:0 2px;border-radius:2px}
     <label><input type="checkbox" id="lgShowCausal" checked>روابط علّی</label>
     <label><input type="checkbox" id="lgShowCorr" checked>همبستگی زنده</label>
     <label><input type="checkbox" id="lgOnlyLive">فقط داده‌های زنده</label>
+    <label><input type="checkbox" id="lgAutoFlow" checked>پویش متحرک اثر</label>
+    <label>سرعت موج
+      <select id="lgFlowSpeed">
+        <option value="0.65">آرام</option>
+        <option value="1" selected>عادی</option>
+        <option value="1.65">سریع</option>
+      </select>
+    </label>
+    <button type="button" id="lgTriggerPulse" class="primary" title="پخش انیمیشن جریان اثر آخرین خبرها و تغییرات قیمت">▶ پخش موج زنده</button>
     <button type="button" id="lgFit">جا دادن نما</button>
     <button type="button" id="lgReset">بازنشانی</button>
   </div>
   <div class="lg-layout">
     <div class="lg-stage">
-      <div id="lgCanvas" role="application" aria-label="گراف تعاملی زنده"></div>
+      <div class="lg-canvas-wrap">
+        <div id="lgCanvas" role="application" aria-label="گراف تعاملی زنده"></div>
+        <canvas id="lgFlowCanvas" class="lg-flow-canvas" aria-hidden="true"></canvas>
+        <div id="lgFlowHud" class="lg-flow-hud" hidden aria-live="polite"></div>
+      </div>
       <div class="lg-legend">
         <span><i class="lg-dot" style="color:var(--up)"></i>روند صعودی / اثر مثبت (+)</span>
         <span><i class="lg-dot" style="color:var(--dn)"></i>روند نزولی / اثر منفی (−)</span>
         <span><i class="lg-dot" style="color:#b38ef5;border-radius:50%"></i>بازیگر بازار (شش‌ضلعی)</span>
         <span><i class="lg-dot" style="color:#57a6ff"></i>خبر زندهٔ RSS</span>
         <span><i class="lg-dot" style="color:var(--amb);transform:rotate(45deg)"></i>هشدار یا اختلاف منبع</span>
-        <span>خط‌چین نقطه‌ای: همبستگی آماری زنده (r) • دبل‌کلیک: باز کردن جزئیات یا خبر</span>
+        <span>ذرات نورانی متحرک: انتشار زندهٔ موج خبر، تصمیم و تغییر قیمت در طول شبکه • دبل‌کلیک: جزئیات</span>
       </div>
     </div>
     <aside id="lgInspect" class="lg-inspect" aria-live="polite"></aside>

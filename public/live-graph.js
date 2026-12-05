@@ -132,11 +132,21 @@
     corrKey: '',
     pulsing: new Set(),
     lastSeenTs: {},
+    lastVals: {},
+    seenNewsKeys: new Set(),
+    pendingCascades: [],
+    flowParticles: [],
+    flowRipples: [],
+    flowLogs: [],
+    flowRaf: 0,
+    ambientTimer: 0,
+    ambientCursor: 0,
+    initialBurstDone: false,
     cfg: {
       layout: 'chain',
       corrWin: 90,
       corrMin: 0.55,
-      newsMax: 8,
+      newsMax: 12,
       showNews: true,
       showActors: true,
       showAlerts: true,
@@ -145,6 +155,8 @@
       showCorr: true,
       onlyLive: false,
       groups: true,
+      autoFlow: true,
+      flowSpeed: 1,
     },
   };
 
@@ -343,9 +355,27 @@
       const valStr = Number.isFinite(val) ? `${fmtVal(ui, m, val)}` : '—';
 
       const prevSeen = state.lastSeenTs[m.id];
+      const prevVal = state.lastVals[m.id];
       const isFreshTick = b && prevSeen && b.ts > prevSeen;
+      const valMoved =
+        Number.isFinite(prevVal) &&
+        Number.isFinite(val) &&
+        Math.abs(prevVal) > 1e-9 &&
+        Math.abs((val - prevVal) / prevVal) >= 0.00015;
       if (b) state.lastSeenTs[m.id] = b.ts;
-      if (isFreshTick) state.pulsing.add(m.id);
+      if (Number.isFinite(val)) state.lastVals[m.id] = val;
+      if (isFreshTick || valMoved) {
+        state.pulsing.add(m.id);
+        const movePct =
+          Number.isFinite(prevVal) && Math.abs(prevVal) > 1e-9 ? ((val - prevVal) / Math.abs(prevVal)) * 100 : tr.pct1d;
+        const sign = Number.isFinite(movePct) && movePct < 0 ? -1 : 1;
+        state.pendingCascades.push({
+          rootId: m.id,
+          sign,
+          kind: 'price',
+          label: `تغییر لحظه‌ای ${m.short}${Number.isFinite(movePct) ? ` (${movePct >= 0 ? '+' : ''}${movePct.toFixed(2)}%)` : ''}`,
+        });
+      }
 
       includedIds.add(m.id);
       nodes.push({
@@ -477,9 +507,20 @@
         const validTargets = cls.targets.filter((t) => includedIds.has(t));
         if (validTargets.length === 0) return;
         const nid = `NEWS_${idx}`;
+        const newsKey = String(n.url || n.title || nid);
+        const isBrandNewNews = state.seenNewsKeys.size > 0 && !state.seenNewsKeys.has(newsKey);
+        state.seenNewsKeys.add(newsKey);
         const shortT = String(n.title || '').replace(/\s+/g, ' ').slice(0, 26) + (String(n.title || '').length > 26 ? '…' : '');
         includedIds.add(nid);
         newsCount++;
+        if (isBrandNewNews) {
+          state.pendingCascades.push({
+            rootId: nid,
+            sign: cls.sent === 'bear' ? -1 : cls.sent === 'bull' ? 1 : 0,
+            kind: 'news',
+            label: `خبر فوری (${n.src || 'RSS'}): ${shortT}`,
+          });
+        }
         nodes.push({
           group: 'nodes',
           data: {
@@ -760,6 +801,22 @@
         selector: 'edge.shock-edge',
         style: { width: 4, opacity: 1, 'z-index': 25 },
       },
+      {
+        selector: 'node.wave-up',
+        style: { 'border-width': 3.5, 'border-color': p.up, 'z-index': 28 },
+      },
+      {
+        selector: 'node.wave-dn',
+        style: { 'border-width': 3.5, 'border-color': p.dn, 'z-index': 28 },
+      },
+      {
+        selector: 'node.wave-news',
+        style: { 'border-width': 3.5, 'border-color': p.news, 'z-index': 28 },
+      },
+      {
+        selector: 'edge.wave-edge',
+        style: { width: 3.4, opacity: 0.96, 'z-index': 22 },
+      },
     ];
   }
 
@@ -848,7 +905,361 @@
       cy.getElementById(eid).addClass('shock-edge');
     }
     list.sort((a, b) => Math.abs(b.imp) - Math.abs(a.imp));
+    if (state.cfg.autoFlow) {
+      triggerCascade(
+        rootId,
+        shockPct >= 0 ? 1 : -1,
+        'shock',
+        `تصمیم/شوک ${shockPct >= 0 ? '+' : ''}${shockPct}% روی ${cy.getElementById(rootId).data('short') || rootId}`,
+      );
+    }
     return list.slice(0, 10);
+  }
+
+  function polarityColor(pal, kind, sign) {
+    if (kind === 'alert') return pal.amb;
+    if (kind === 'news' && sign === 0) return pal.news;
+    return sign >= 0 ? pal.up : pal.dn;
+  }
+
+  function updateFlowHud() {
+    const hud = el('lgFlowHud');
+    if (!hud) return;
+    if (!state.cfg.autoFlow || state.flowLogs.length === 0) {
+      hud.hidden = true;
+      return;
+    }
+    hud.hidden = false;
+    hud.innerHTML = state.flowLogs
+      .slice(0, 3)
+      .map(
+        (item) =>
+          `<div class="lg-flow-hud-item"><i class="lg-flow-dot" style="background:${esc(item.color)}"></i><span>${esc(item.text)}</span></div>`,
+      )
+      .join('');
+  }
+
+  function syncFlowCanvasSize() {
+    const canvas = el('lgFlowCanvas');
+    const host = el('lgCanvas');
+    if (!canvas || !host) return null;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = host.clientWidth || 0;
+    const h = host.clientHeight || 0;
+    if (w <= 0 || h <= 0) return null;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h };
+  }
+
+  function evalEdgePoint(edge, t, reversed) {
+    const s = edge.renderedSourceEndpoint();
+    const e = edge.renderedTargetEndpoint();
+    if (!s || !e || !Number.isFinite(s.x) || !Number.isFinite(e.x)) return null;
+    const p0 = reversed ? e : s;
+    const p1 = reversed ? s : e;
+    const ctrls = typeof edge.renderedControlPoints === 'function' ? edge.renderedControlPoints() : null;
+    if (ctrls && ctrls.length > 0 && Number.isFinite(ctrls[0].x)) {
+      const c = ctrls[0];
+      const u = 1 - t;
+      return {
+        x: u * u * p0.x + 2 * u * t * c.x + t * t * p1.x,
+        y: u * u * p0.y + 2 * u * t * c.y + t * t * p1.y,
+      };
+    }
+    return {
+      x: p0.x + (p1.x - p0.x) * t,
+      y: p0.y + (p1.y - p0.y) * t,
+    };
+  }
+
+  function flashWaveNode(nodeId, kind, sign) {
+    const cy = state.cy;
+    if (!cy) return;
+    const node = cy.getElementById(nodeId);
+    if (!node || node.empty() || node.data('kind') === 'groupbox') return;
+    const cls = kind === 'news' && sign === 0 ? 'wave-news' : sign >= 0 ? 'wave-up' : 'wave-dn';
+    node.removeClass('wave-up wave-dn wave-news').addClass(cls);
+    setTimeout(() => {
+      if (state.cy && !node.removed()) node.removeClass(cls);
+    }, 900);
+  }
+
+  function flashWaveEdge(edgeId) {
+    const cy = state.cy;
+    if (!cy) return;
+    const edge = cy.getElementById(edgeId);
+    if (!edge || edge.empty()) return;
+    edge.addClass('wave-edge');
+    setTimeout(() => {
+      if (state.cy && !edge.removed()) edge.removeClass('wave-edge');
+    }, 750);
+  }
+
+  function startFlowLoop() {
+    if (state.flowRaf) return;
+    const step = () => {
+      state.flowRaf = 0;
+      const pane = el('livegraph');
+      if (!pane || pane.hidden || !state.cy || !state.cfg.autoFlow) {
+        const res = syncFlowCanvasSize();
+        if (res) res.ctx.clearRect(0, 0, res.w, res.h);
+        return;
+      }
+
+      const surf = syncFlowCanvasSize();
+      if (surf) {
+        const { ctx, w, h } = surf;
+        ctx.clearRect(0, 0, w, h);
+        const now = performance.now();
+
+        // Draw expanding node impact ripples
+        const nextRipples = [];
+        for (const rp of state.flowRipples) {
+          const age = now - rp.startMs;
+          if (age < 0) {
+            nextRipples.push(rp);
+            continue;
+          }
+          if (age >= rp.durationMs) continue;
+          const node = state.cy.getElementById(rp.nodeId);
+          if (!node || node.empty()) continue;
+          const pos = node.renderedPosition();
+          const prog = age / rp.durationMs;
+          const radius = 18 + prog * (rp.maxR || 44);
+          const alpha = (1 - prog) * 0.72;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = rp.color;
+          ctx.globalAlpha = alpha;
+          ctx.lineWidth = 2.4 * (1 - prog * 0.6);
+          ctx.stroke();
+          ctx.restore();
+          nextRipples.push(rp);
+        }
+        state.flowRipples = nextRipples;
+
+        // Draw traveling glowing impact pulses along edges
+        const nextParticles = [];
+        for (const pt of state.flowParticles) {
+          const age = now - pt.startMs;
+          if (age < 0) {
+            nextParticles.push(pt);
+            continue;
+          }
+          const prog = age / pt.durationMs;
+          const edge = state.cy.getElementById(pt.edgeId);
+          if (!edge || edge.empty()) continue;
+
+          if (prog >= 1) {
+            if (!pt.arrived) {
+              pt.arrived = true;
+              flashWaveNode(pt.targetNodeId, pt.kind, pt.sign);
+              state.flowRipples.push({
+                nodeId: pt.targetNodeId,
+                startMs: now,
+                durationMs: 650,
+                color: pt.color,
+                maxR: 46,
+              });
+            }
+            continue;
+          }
+
+          if (!pt.edgeLit) {
+            pt.edgeLit = true;
+            flashWaveEdge(pt.edgeId);
+          }
+
+          // Smooth comet trail (5 trailing dots + bright head)
+          const trailSteps = 5;
+          for (let i = trailSteps; i >= 0; i--) {
+            const tt = Math.max(0, prog - i * 0.045);
+            const pos = evalEdgePoint(edge, tt, pt.reversed);
+            if (!pos) continue;
+            const frac = 1 - i / (trailSteps + 1);
+            const r = (i === 0 ? 5.2 : 2.2 + frac * 2.4) * (0.85 + pt.strength * 0.25);
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+            ctx.fillStyle = pt.color;
+            ctx.globalAlpha = i === 0 ? 0.96 : frac * 0.48;
+            if (i === 0) {
+              ctx.shadowColor = pt.color;
+              ctx.shadowBlur = 12;
+            }
+            ctx.fill();
+            ctx.restore();
+          }
+
+          nextParticles.push(pt);
+        }
+        state.flowParticles = nextParticles;
+      }
+
+      if (state.flowParticles.length > 0 || state.flowRipples.length > 0) {
+        state.flowRaf = requestAnimationFrame(step);
+      }
+    };
+    state.flowRaf = requestAnimationFrame(step);
+  }
+
+  function triggerCascade(rootId, initialSign = 1, originKind = 'price', reasonLabel = '') {
+    const cy = state.cy;
+    if (!cy || !state.cfg.autoFlow) return;
+    const rootEle = cy.getElementById(rootId);
+    if (!rootEle || rootEle.empty() || rootEle.data('kind') === 'groupbox') return;
+
+    const pal = themePal();
+    const speed = Math.max(0.4, Number(state.cfg.flowSpeed) || 1);
+    const hopMs = 460 / speed;
+    const now = performance.now();
+
+    const visitedNodes = new Map([[rootId, { hop: 0, sign: initialSign }]]);
+    const queue = [{ id: rootId, hop: 0, sign: initialSign }];
+    const reachedLabels = [];
+    const seenEdges = new Set();
+
+    const rootColor = polarityColor(pal, originKind, initialSign);
+    flashWaveNode(rootId, originKind, initialSign);
+    state.flowRipples.push({
+      nodeId: rootId,
+      startMs: now,
+      durationMs: 700,
+      color: rootColor,
+      maxR: 52,
+    });
+
+    let packetCount = 0;
+    while (queue.length > 0 && packetCount < 42) {
+      const cur = queue.shift();
+      if (cur.hop >= 3) continue;
+      const curEle = cy.getElementById(cur.id);
+      if (!curEle || curEle.empty()) continue;
+
+      curEle.connectedEdges().forEach((edge) => {
+        if (packetCount >= 42) return;
+        const eid = edge.id();
+        if (seenEdges.has(eid)) return;
+        const ek = edge.data('kind');
+        const src = edge.source().id();
+        const dst = edge.target().id();
+
+        let nextId = null;
+        let reversed = false;
+        if (src === cur.id) {
+          nextId = dst;
+        } else if (ek === 'corr' && Math.abs(edge.data('r') || 0) >= 0.62) {
+          nextId = src;
+          reversed = true;
+        } else {
+          return;
+        }
+
+        const nextEle = cy.getElementById(nextId);
+        if (!nextEle || nextEle.empty() || nextEle.data('kind') === 'groupbox') return;
+        if (ek === 'corr' && Math.abs(edge.data('r') || 0) < 0.6) return;
+
+        seenEdges.add(eid);
+        const esign = edge.data('sign');
+        const nextSign =
+          esign === '-' ? (cur.sign === 0 ? -1 : -cur.sign) : esign === '+' ? (cur.sign === 0 ? 1 : cur.sign) : cur.sign;
+
+        const pktColor = polarityColor(pal, ek === 'news' || ek === 'alert' ? ek : originKind, nextSign);
+        const startAt = now + cur.hop * hopMs;
+        state.flowParticles.push({
+          edgeId: eid,
+          reversed,
+          startMs: startAt,
+          durationMs: hopMs * 0.95,
+          color: pktColor,
+          kind: ek === 'news' ? 'news' : originKind,
+          sign: nextSign,
+          strength: Math.min(1, Math.max(0.35, edge.data('w') || 0.6)),
+          targetNodeId: nextId,
+          arrived: false,
+          edgeLit: false,
+        });
+        packetCount++;
+
+        if (!visitedNodes.has(nextId)) {
+          visitedNodes.set(nextId, { hop: cur.hop + 1, sign: nextSign });
+          queue.push({ id: nextId, hop: cur.hop + 1, sign: nextSign });
+          if (reachedLabels.length < 4) {
+            reachedLabels.push(nextEle.data('short') || nextId);
+          }
+        }
+      });
+    }
+
+    if (packetCount > 0) {
+      const rootShort = rootEle.data('short') || rootEle.data('titleFa')?.slice(0, 24) || rootId;
+      const prefix = reasonLabel || rootShort;
+      const chainText = reachedLabels.length ? `${prefix} ⇐ ${reachedLabels.join(' ⇐ ')}` : prefix;
+      state.flowLogs.unshift({ text: chainText, color: rootColor, ts: Date.now() });
+      if (state.flowLogs.length > 4) state.flowLogs.length = 4;
+      updateFlowHud();
+      startFlowLoop();
+    }
+  }
+
+  function triggerLiveShowcaseWave() {
+    const cy = state.cy;
+    if (!cy || !state.cfg.autoFlow) return;
+    if (state.selectedId && !cy.getElementById(state.selectedId).empty()) {
+      const selEle = cy.getElementById(state.selectedId);
+      const sd = selEle.data();
+      const sgn = sd.sent === 'bear' || sd.dir === 'dn' ? -1 : sd.sent === 'neutral' ? 0 : 1;
+      triggerCascade(state.selectedId, sgn, sd.kind === 'news' ? 'news' : sd.kind === 'alert' ? 'alert' : 'price');
+      return;
+    }
+
+    const candidates = [];
+    cy.nodes().forEach((n) => {
+      const k = n.data('kind');
+      if (k === 'news') {
+        const sent = n.data('sent');
+        candidates.push({
+          id: n.id(),
+          kind: 'news',
+          sign: sent === 'bear' ? -1 : sent === 'bull' ? 1 : 0,
+          label: `خبر زنده: ${String(n.data('titleFa') || '').slice(0, 30)}`,
+        });
+      } else if (k === 'alert') {
+        candidates.push({
+          id: n.id(),
+          kind: 'alert',
+          sign: n.data('sev') === 'red' ? -1 : 1,
+          label: `هشدار فعال: ${n.data('titleFa') || n.id()}`,
+        });
+      } else if (k === 'inst' && n.data('isLive') && Number.isFinite(n.data('pct1d')) && Math.abs(n.data('pct1d')) >= 0.08) {
+        candidates.push({
+          id: n.id(),
+          kind: 'price',
+          sign: n.data('pct1d') >= 0 ? 1 : -1,
+          label: `حرکت زنده ${n.data('short')} (${n.data('pct1d') >= 0 ? '+' : ''}${n.data('pct1d').toFixed(2)}%)`,
+        });
+      }
+    });
+
+    if (candidates.length === 0) {
+      if (!cy.getElementById('LME_3M').empty()) {
+        triggerCascade('LME_3M', 1, 'price', 'جریان زنده LME 3M');
+      }
+      return;
+    }
+
+    const pick = candidates[state.ambientCursor % candidates.length];
+    state.ambientCursor = (state.ambientCursor + 1) % candidates.length;
+    triggerCascade(pick.id, pick.sign, pick.kind, pick.label);
   }
 
   function renderInspector(nodeId) {
@@ -932,6 +1343,7 @@
           <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
             <button type="button" class="primary" data-lgopen="${esc(nodeId)}">نمودار GP</button>
             <button type="button" data-lgdes="${esc(nodeId)}">جزئیات و منشأ DES</button>
+            <button type="button" data-lgwave="${esc(nodeId)}">▶ پخش موج اثر</button>
           </div>
           ${shockHtml}
           <h4 style="margin:10px 0 4px;font-size:12px">روابط متصل (${neighbors.length})</h4>
@@ -955,7 +1367,10 @@
           <span class="t-badge">${esc(d.src)}</span>
           <h4 style="margin:6px 0;font-size:13px;line-height:1.6">${esc(d.titleFa)}</h4>
           <small style="color:var(--muted)">${d.ts ? new Date(d.ts).toLocaleString('en-GB') : ''}</small>
-          ${d.url ? `<div style="margin-top:8px"><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">باز کردن متن کامل خبر ↗</a></div>` : ''}
+          <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+            <button type="button" class="primary" data-lgwave="${esc(nodeId)}">▶ پخش موج خبر در شبکه</button>
+            ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" style="align-self:center;font-size:12px">باز کردن متن کامل خبر ↗</a>` : ''}
+          </div>
           <h4 style="margin:10px 0 4px;font-size:12px">گره‌های متأثر (${neighbors.length})</h4>
           ${neighbors.map((nb) => `<div style="padding:3px 0;border-bottom:1px solid var(--line);font-size:11.5px"><span class="sym" data-lgnode="${esc(nb.id)}">${esc(nb.name)}</span></div>`).join('')}
         </div>`;
@@ -965,6 +1380,7 @@
           <span class="t-badge">بازیگر بازار</span>
           <h4 style="margin:6px 0;font-size:14px">${esc(d.titleFa)}</h4>
           <p style="font-size:12px;color:var(--muted)">${esc(d.desc || '')}</p>
+          <button type="button" class="primary" data-lgwave="${esc(nodeId)}" style="margin-bottom:6px">▶ پخش موج تصمیم بازیگر</button>
           ${shockHtml}
           <h4 style="margin:10px 0 4px;font-size:12px">متغیرهای زیرمجموعه و متصل</h4>
           ${neighbors.map((nb) => `<div style="padding:3px 0;border-bottom:1px solid var(--line);font-size:11.5px"><span class="sym" data-lgnode="${esc(nb.id)}">${esc(nb.name)}</span></div>`).join('')}
@@ -975,7 +1391,10 @@
           <span class="st st-${d.sev === 'red' ? 'STALE' : 'MIS'}">${d.sev === 'red' ? 'هشدار قرمز' : 'هشدار زرد'}</span>
           <h4 style="margin:6px 0;font-size:13px">${esc(d.titleFa)}</h4>
           <p style="font-size:12px">${esc(d.desc || '')}</p>
-          ${d.targetInst ? `<button type="button" class="primary" data-lgnode="${esc(d.targetInst)}">رفتن به نماد مرتبط</button>` : ''}
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="primary" data-lgwave="${esc(nodeId)}">▶ پخش موج هشدار</button>
+            ${d.targetInst ? `<button type="button" data-lgnode="${esc(d.targetInst)}">رفتن به نماد مرتبط</button>` : ''}
+          </div>
         </div>`;
     }
 
@@ -1021,6 +1440,8 @@
     if (el('lgShowCausal')) el('lgShowCausal').checked = state.cfg.showCausal;
     if (el('lgShowCorr')) el('lgShowCorr').checked = state.cfg.showCorr;
     if (el('lgOnlyLive')) el('lgOnlyLive').checked = state.cfg.onlyLive;
+    if (el('lgAutoFlow')) el('lgAutoFlow').checked = state.cfg.autoFlow;
+    if (el('lgFlowSpeed')) el('lgFlowSpeed').value = String(state.cfg.flowSpeed);
   }
 
   function renderGraph(forceLayout = true) {
@@ -1101,6 +1522,26 @@
         }
       }, 1500);
     }
+
+    if (state.cfg.autoFlow) {
+      const pending = state.pendingCascades.splice(0, 4);
+      if (pending.length > 0) {
+        pending.forEach((p, idx) => {
+          setTimeout(() => triggerCascade(p.rootId, p.sign, p.kind, p.label), idx * 280);
+        });
+      } else if (!state.initialBurstDone) {
+        state.initialBurstDone = true;
+        setTimeout(() => triggerLiveShowcaseWave(), 360);
+      }
+      if (!state.ambientTimer) {
+        state.ambientTimer = setInterval(() => {
+          if (!el('livegraph') || el('livegraph').hidden || !state.cfg.autoFlow) return;
+          if (state.flowParticles.length === 0) {
+            triggerLiveShowcaseWave();
+          }
+        }, 4200);
+      }
+    }
   }
 
   function wireControls() {
@@ -1154,9 +1595,41 @@
     };
     el('lgReset').onclick = () => {
       state.shockPct = 0;
+      state.flowParticles = [];
+      state.flowRipples = [];
+      state.flowLogs = [];
+      updateFlowHud();
       highlightNode(null);
       rerender(true);
     };
+    if (el('lgAutoFlow')) {
+      el('lgAutoFlow').onchange = (e) => {
+        state.cfg.autoFlow = e.target.checked;
+        if (!state.cfg.autoFlow) {
+          state.flowParticles = [];
+          state.flowRipples = [];
+          updateFlowHud();
+          const res = syncFlowCanvasSize();
+          if (res) res.ctx.clearRect(0, 0, res.w, res.h);
+        } else {
+          triggerLiveShowcaseWave();
+        }
+      };
+    }
+    if (el('lgFlowSpeed')) {
+      el('lgFlowSpeed').onchange = (e) => {
+        state.cfg.flowSpeed = Number(e.target.value) || 1;
+      };
+    }
+    if (el('lgTriggerPulse')) {
+      el('lgTriggerPulse').onclick = () => {
+        if (!state.cfg.autoFlow) {
+          state.cfg.autoFlow = true;
+          if (el('lgAutoFlow')) el('lgAutoFlow').checked = true;
+        }
+        triggerLiveShowcaseWave();
+      };
+    }
     el('lgSearch').oninput = (e) => {
       const q = e.target.value.trim().toLowerCase();
       if (!state.cy || !q) return;
@@ -1172,6 +1645,15 @@
       }
     };
 
+    window.addEventListener('alx-metalcharts-tick', (ev) => {
+      if (!el('livegraph') || el('livegraph').hidden || !state.cy || !state.cfg.autoFlow) return;
+      const d = ev.detail || {};
+      const v = Number(d.v);
+      const prev = state.lastVals.LME_3M;
+      const sign = Number.isFinite(prev) && Number.isFinite(v) && v < prev ? -1 : 1;
+      triggerCascade('LME_3M', sign, 'price', `تیک زنده MetalCharts ALI ($${Number.isFinite(v) ? v.toFixed(2) : '—'})`);
+    });
+
     pane.addEventListener('click', (e) => {
       const nodeBtn = e.target.closest('[data-lgnode]');
       if (nodeBtn && state.cy) {
@@ -1181,6 +1663,21 @@
           state.shockPct = 0;
           highlightNode(nid);
           state.cy.animate({ center: { eles: ele }, zoom: Math.max(state.cy.zoom(), 1.05) }, { duration: 250 });
+        }
+        return;
+      }
+      const waveBtn = e.target.closest('[data-lgwave]');
+      if (waveBtn && state.cy) {
+        const nid = waveBtn.dataset.lgwave;
+        const ele = state.cy.getElementById(nid);
+        if (!ele.empty()) {
+          if (!state.cfg.autoFlow) {
+            state.cfg.autoFlow = true;
+            if (el('lgAutoFlow')) el('lgAutoFlow').checked = true;
+          }
+          const d = ele.data();
+          const sgn = d.sent === 'bear' || d.dir === 'dn' ? -1 : d.sent === 'neutral' ? 0 : 1;
+          triggerCascade(nid, sgn, d.kind === 'news' ? 'news' : d.kind === 'alert' ? 'alert' : 'price');
         }
         return;
       }
@@ -1210,6 +1707,9 @@
         requestAnimationFrame(() => {
           state.cy.resize();
           if (!state.selectedId) state.cy.fit(undefined, 28);
+          if (state.cfg.autoFlow && state.flowParticles.length === 0) {
+            triggerLiveShowcaseWave();
+          }
         });
       }
     },

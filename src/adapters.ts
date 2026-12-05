@@ -1343,6 +1343,194 @@ export class ExchangeRateApiAdapter extends Adapter {
   }
 }
 
+export interface FinancialNewsMeta {
+  newsApiConfigured: boolean;
+  providers: string[];
+  lastFetchAt: string | null;
+  fetchedCount: number;
+}
+
+function sanitizeHttpUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+// ============================================================================ Financial News Adapter (NewsAPI.org optional + keyless Yahoo Finance News Search)
+export class FinancialNewsAdapter extends Adapter {
+  name = 'financialnews';
+  src = 'FIN_NEWS';
+  private lastFetchMs = 0;
+  private lastFetchAt: string | null = null;
+  private fetchedCount = 0;
+  private activeProviders: string[] = [];
+  private inFlight: Promise<FinancialNewsMeta> | null = null;
+
+  private getNewsApiKey(): string {
+    return this.secret('api_key', 'ALX_NEWSAPI_KEY');
+  }
+
+  private async fetchNewsApi(apiKey: string): Promise<Array<{ title: string; url: string; src: string; ts: number | string; summary: string }>> {
+    const u = new URL('https://newsapi.org/v2/everything');
+    u.searchParams.set('q', 'aluminium OR aluminum OR "LME" OR alumina OR bauxite');
+    u.searchParams.set('language', 'en');
+    u.searchParams.set('sortBy', 'publishedAt');
+    u.searchParams.set('pageSize', '25');
+
+    const r = await fetch(u.toString(), {
+      headers: { ...UA, 'X-Api-Key': apiKey },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!r.ok) throw new Error(`NewsAPI HTTP ${r.status}`);
+    const j = (await r.json()) as {
+      status?: string;
+      articles?: Array<{
+        title?: string;
+        url?: string;
+        publishedAt?: string;
+        description?: string;
+        source?: { name?: string };
+      }>;
+    };
+    if (j.status !== 'ok' || !Array.isArray(j.articles)) return [];
+    const out: Array<{ title: string; url: string; src: string; ts: number | string; summary: string }> = [];
+    for (const a of j.articles) {
+      const title = String(a.title || '').trim();
+      const url = sanitizeHttpUrl(a.url);
+      if (!title || title === '[Removed]' || !url) continue;
+      out.push({
+        title,
+        url,
+        src: `NewsAPI · ${String(a.source?.name || 'Wire').slice(0, 40)}`,
+        ts: a.publishedAt || new Date().toISOString(),
+        summary: String(a.description || title).slice(0, 320),
+      });
+    }
+    return out;
+  }
+
+  private async fetchYahooFinanceNews(): Promise<Array<{ title: string; url: string; src: string; ts: number | string; summary: string }>> {
+    const queries = ['Alcoa', 'AA', 'CENX', 'metals'];
+    const dedup = new Map<string, { title: string; url: string; src: string; ts: number | string; summary: string }>();
+    const results = await Promise.allSettled(
+      queries.map(async (q) => {
+        const u = new URL('https://query1.finance.yahoo.com/v1/finance/search');
+        u.searchParams.set('q', q);
+        u.searchParams.set('quotesCount', '0');
+        u.searchParams.set('newsCount', '8');
+        const r = await fetch(u.toString(), {
+          headers: UA,
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!r.ok) return [];
+        const j = (await r.json()) as {
+          news?: Array<{
+            title?: string;
+            link?: string;
+            publisher?: string;
+            providerPublishTime?: number;
+          }>;
+        };
+        return j.news || [];
+      }),
+    );
+    for (const res of results) {
+      if (res.status !== 'fulfilled') continue;
+      for (const item of res.value) {
+        const title = String(item.title || '').trim();
+        const url = sanitizeHttpUrl(item.link);
+        if (!title || !url || dedup.has(url)) continue;
+        const ts =
+          typeof item.providerPublishTime === 'number' && Number.isFinite(item.providerPublishTime)
+            ? item.providerPublishTime
+            : utcnow();
+        dedup.set(url, {
+          title,
+          url,
+          src: `Yahoo · ${String(item.publisher || 'Finance').slice(0, 36)}`,
+          ts,
+          summary: title.slice(0, 300),
+        });
+      }
+    }
+    return Array.from(dedup.values());
+  }
+
+  async pullNow(force = false): Promise<FinancialNewsMeta> {
+    const newsApiKey = this.getNewsApiKey();
+    const ageMs = Date.now() - this.lastFetchMs;
+    if (!force && this.lastFetchMs > 0 && ageMs < 120_000) {
+      return {
+        newsApiConfigured: Boolean(newsApiKey),
+        providers: this.activeProviders.length ? [...this.activeProviders] : ['RSS'],
+        lastFetchAt: this.lastFetchAt,
+        fetchedCount: this.fetchedCount,
+      };
+    }
+    if (this.inFlight) return this.inFlight;
+    this.inFlight = (async () => {
+      const providers: string[] = [];
+      const collected: Array<{ title: string; url: string; src: string; ts: number | string; summary: string }> = [];
+      try {
+        if (newsApiKey) {
+          try {
+            const naItems = await this.fetchNewsApi(newsApiKey);
+            if (naItems.length > 0) {
+              collected.push(...naItems);
+              providers.push('NewsAPI.org');
+            }
+          } catch (e) {
+            this.err(`NewsAPI fallback: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        const yfItems = await this.fetchYahooFinanceNews().catch(() => []);
+        if (yfItems.length > 0) {
+          collected.push(...yfItems);
+          providers.push('Yahoo Finance News');
+        }
+        providers.push('Google News / Mining.com RSS');
+
+        if (collected.length > 0) {
+          await this.hub.publishNews(collected);
+        }
+        this.lastFetchMs = Date.now();
+        this.lastFetchAt = new Date().toISOString();
+        this.fetchedCount = collected.length;
+        this.activeProviders = providers;
+        this.ok(`${collected.length} items · ${providers.join(' + ')}`);
+      } catch (e) {
+        this.err(e instanceof Error ? e.message : String(e));
+      } finally {
+        this.inFlight = null;
+      }
+      return {
+        newsApiConfigured: Boolean(newsApiKey),
+        providers: this.activeProviders.length ? [...this.activeProviders] : ['Google News / Mining.com RSS'],
+        lastFetchAt: this.lastFetchAt,
+        fetchedCount: this.fetchedCount,
+      };
+    })();
+    return this.inFlight;
+  }
+
+  async run(): Promise<void> {
+    const every = Math.max(180, Number(this.cfg.interval_seconds ?? 300));
+    while (!this.stopFlag) {
+      await this.pullNow(true);
+      await sleep(every * 1000);
+    }
+  }
+}
+
 export function buildAdapters(hub: Hub, cfg: GatewayConfig): Record<string, Adapter> {
   const acfg = cfg.adapters || {};
   return {
@@ -1355,6 +1543,7 @@ export function buildAdapters(hub: Hub, cfg: GatewayConfig): Record<string, Adap
     bdi: new BdiAdapter(hub, acfg.bdi),
     tgju: new TgjuAdapter(hub, acfg.tgju),
     exchangerate: new ExchangeRateApiAdapter(hub, acfg.exchangerate || { enabled: true }),
+    financialnews: new FinancialNewsAdapter(hub, acfg.financialnews || { enabled: true }),
     navasan: new NavasanAdapter(hub, acfg.navasan),
     yahoo: new YahooAdapter(hub, acfg.yahoo),
     http: new HttpJsonAdapter(hub, acfg.http),

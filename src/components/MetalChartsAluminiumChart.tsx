@@ -1,16 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CartesianGrid,
+  ComposedChart,
   Line,
-  LineChart,
   ReferenceLine,
   ResponsiveContainer,
+  Scatter,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { CustomTooltip, type TooltipChartPoint } from './CustomTooltip.tsx';
+import {
+  CustomTooltip,
+  type CorrelatedNewsEvent,
+  type TooltipChartPoint,
+} from './CustomTooltip.tsx';
 import { IntervalSelector, type PriceInterval } from './IntervalSelector.tsx';
+import {
+  NewsEventsStrip,
+  type NewsEventsMeta,
+  type SentimentFilter,
+} from './NewsEventsStrip.tsx';
+import { SentimentGaugeChart } from './SentimentGaugeChart.tsx';
 import {
   AlertToastNotification,
   PriceAlertBar,
@@ -75,6 +86,14 @@ interface PollTrend {
 interface HistoryApiResponse {
   id: string;
   points: Array<[string, number, string]>;
+}
+
+interface NewsEventsApiResponse {
+  days: number;
+  fetchedAt: string;
+  meta: NewsEventsMeta;
+  summary: { total: number; bull: number; bear: number; neutral: number; highImpact: number };
+  events: CorrelatedNewsEvent[];
 }
 
 const POLL_INTERVAL_MS = 60_000;
@@ -198,6 +217,26 @@ export const MetalChartsAluminiumChart: React.FC = () => {
   const [activeToast, setActiveToast] = useState<PriceAlertToast | null>(null);
   const [pollTrend, setPollTrend] = useState<PollTrend | null>(null);
 
+  // Live correlated financial news, scatter overlay & CSS ripple animation state
+  const [showNewsRipples, setShowNewsRipples] = useState<boolean>(true);
+  const [showScatterOverlay, setShowScatterOverlay] = useState<boolean>(true);
+  const [newsEvents, setNewsEvents] = useState<CorrelatedNewsEvent[]>([]);
+  const [newsMeta, setNewsMeta] = useState<NewsEventsMeta | null>(null);
+  const [newsSummary, setNewsSummary] = useState<{
+    total: number;
+    bull: number;
+    bear: number;
+    neutral: number;
+    highImpact: number;
+  } | null>(null);
+  const [sentimentFilter, setSentimentFilter] = useState<SentimentFilter>('all');
+  const [selectedNewsId, setSelectedNewsId] = useState<string | null>(null);
+  const [freshEventIds, setFreshEventIds] = useState<Set<string>>(() => new Set());
+  const [rippleBurstSeq, setRippleBurstSeq] = useState<number>(1);
+  const [burstActive, setBurstActive] = useState<boolean>(false);
+
+  const seenNewsIdsRef = useRef<Set<string>>(new Set());
+  const burstTimerRef = useRef<number | null>(null);
   const lastPolledRef = useRef<{ price: number; time: string } | null>(null);
   const lastNotifiedKeyRef = useRef<string>('');
   const toastTimerRef = useRef<number | null>(null);
@@ -386,10 +425,76 @@ export const MetalChartsAluminiumChart: React.FC = () => {
     }
   }, []);
 
-  // Initial real-time fetch on mount
+  const triggerRippleBurst = useCallback(() => {
+    setRippleBurstSeq((s) => s + 1);
+    setBurstActive(true);
+    if (burstTimerRef.current !== null) {
+      window.clearTimeout(burstTimerRef.current);
+    }
+    burstTimerRef.current = window.setTimeout(() => {
+      setBurstActive(false);
+      burstTimerRef.current = null;
+    }, 4600);
+  }, []);
+
+  const loadNewsEvents = useCallback(
+    async (forceRefresh = false, spanDays = 30) => {
+      try {
+        const url = `/api/news/events?days=${spanDays}&limit=45${forceRefresh ? '&refresh=1' : ''}&_t=${Date.now()}`;
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) return;
+        const json = (await res.json()) as NewsEventsApiResponse;
+        const incoming = Array.isArray(json.events) ? json.events : [];
+
+        const prevSeen = seenNewsIdsRef.current;
+        const newlyArrived = new Set<string>();
+        if (prevSeen.size > 0) {
+          for (const ev of incoming) {
+            if (!prevSeen.has(ev.id)) {
+              newlyArrived.add(ev.id);
+            }
+          }
+        } else if (incoming.length > 0) {
+          // Subtle initial entrance ripple on mount
+          triggerRippleBurst();
+        }
+        for (const ev of incoming) {
+          prevSeen.add(ev.id);
+        }
+
+        setNewsEvents(incoming);
+        setNewsMeta(json.meta || null);
+        setNewsSummary(json.summary || null);
+
+        if (newlyArrived.size > 0) {
+          setFreshEventIds(newlyArrived);
+          triggerRippleBurst();
+        }
+      } catch {
+        // non-fatal: keep price chart responsive if news provider times out
+      }
+    },
+    [triggerRippleBurst],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (burstTimerRef.current !== null) {
+        window.clearTimeout(burstTimerRef.current);
+      }
+    };
+  }, []);
+
+  const activeNewsDays = mode === 'historical' ? histDays : interval === '90D' ? 90 : 30;
+
+  // Initial real-time price + financial news fetch on mount
   useEffect(() => {
     void loadData(false);
   }, [loadData]);
+
+  useEffect(() => {
+    void loadNewsEvents(false, activeNewsDays);
+  }, [loadNewsEvents, activeNewsDays]);
 
   // Fetch past-month historical trend when user switches to historical mode or changes span
   useEffect(() => {
@@ -398,13 +503,14 @@ export const MetalChartsAluminiumChart: React.FC = () => {
     }
   }, [mode, histDays, fetchPastMonthHistory]);
 
-  // Automatic 60-second polling via setInterval without page reload
+  // Automatic 60-second polling via setInterval without page reload (prices + financial news events)
   useEffect(() => {
     if (!autoPoll || pollSec <= 0) return;
     setNextPollIn(pollSec);
 
     const pollTimer = window.setInterval(() => {
       void loadData(true);
+      void loadNewsEvents(true, activeNewsDays);
       setNextPollIn(pollSec);
     }, pollSec * 1000);
 
@@ -416,7 +522,7 @@ export const MetalChartsAluminiumChart: React.FC = () => {
       window.clearInterval(pollTimer);
       window.clearInterval(countdownTimer);
     };
-  }, [autoPoll, pollSec, loadData]);
+  }, [autoPoll, pollSec, loadData, loadNewsEvents, activeNewsDays]);
 
   // Real-time WebSocket tick listener
   useEffect(() => {
@@ -694,13 +800,161 @@ export const MetalChartsAluminiumChart: React.FC = () => {
       }
     }
 
-    const withPrev = rawPts.map((pt, idx) => ({
-      ...pt,
-      prevPrice: idx > 0 ? rawPts[idx - 1].price : undefined,
-    }));
+    // Correlate filtered financial news events to chart data points
+    const filteredNews =
+      sentimentFilter === 'all'
+        ? newsEvents
+        : newsEvents.filter((e) => e.sentiment === sentimentFilter);
+
+    const bucketByIdx = new Map<number, CorrelatedNewsEvent[]>();
+    if ((showNewsRipples || showScatterOverlay) && filteredNews.length > 0 && rawPts.length > 0) {
+      const isIntraday = mode === 'realtime' && (interval === '1H' || interval === '24H');
+      if (isIntraday) {
+        const windowMs = interval === '1H' ? 3600_000 : 86400_000;
+        const recent = filteredNews.filter((ev) => nowMs - ev.tsMs <= Math.max(windowMs, 86400_000));
+        const ptTimes = rawPts.map((pt) => (pt.isoTs ? Date.parse(pt.isoTs) : Date.parse(pt.fullTime)));
+        for (const ev of recent.slice(0, 10)) {
+          let bestIdx = rawPts.length - 1;
+          let bestDist = Infinity;
+          for (let i = 0; i < ptTimes.length; i++) {
+            const tMs = ptTimes[i];
+            if (!Number.isFinite(tMs)) continue;
+            const dist = Math.abs(ev.tsMs - tMs);
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestIdx = i;
+            }
+          }
+          const arr = bucketByIdx.get(bestIdx) || [];
+          arr.push(ev);
+          bucketByIdx.set(bestIdx, arr);
+        }
+      } else {
+        const ptDates = rawPts.map((pt) =>
+          pt.isoTs ? pt.isoTs.slice(0, 10) : pt.fullTime.slice(0, 10),
+        );
+        const dateToIdx = new Map<string, number>();
+        ptDates.forEach((d, i) => {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+            dateToIdx.set(d, i);
+          }
+        });
+        for (const ev of filteredNews) {
+          const exact = dateToIdx.get(ev.date);
+          if (exact !== undefined) {
+            const arr = bucketByIdx.get(exact) || [];
+            arr.push(ev);
+            bucketByIdx.set(exact, arr);
+            continue;
+          }
+          // Map weekend / holiday news to nearest previous visible trading point within 3 days
+          const evMs = Date.parse(ev.date);
+          if (!Number.isFinite(evMs)) continue;
+          let nearestIdx = -1;
+          let nearestDiff = 4 * 86400_000;
+          for (let i = 0; i < ptDates.length; i++) {
+            const pMs = Date.parse(ptDates[i]);
+            if (!Number.isFinite(pMs)) continue;
+            const diff = Math.abs(evMs - pMs);
+            if (diff < nearestDiff) {
+              nearestDiff = diff;
+              nearestIdx = i;
+            }
+          }
+          if (nearestIdx >= 0) {
+            const arr = bucketByIdx.get(nearestIdx) || [];
+            arr.push(ev);
+            bucketByIdx.set(nearestIdx, arr);
+          }
+        }
+      }
+    }
+
+    // Compute point-to-point price volatility |Δ%| and identify volatility spikes
+    const isIntradaySeries = mode === 'realtime' && (interval === '1H' || interval === '24H');
+    const vols: number[] = rawPts.map((pt, idx) => {
+      if (idx === 0) return 0;
+      const prev = rawPts[idx - 1].price;
+      if (!Number.isFinite(prev) || prev <= 0 || !Number.isFinite(pt.price)) return 0;
+      return Math.abs(((pt.price - prev) / prev) * 100);
+    });
+    const nonZeroVols = vols.filter((v) => v > 0);
+    const meanVol = nonZeroVols.length
+      ? nonZeroVols.reduce((s, v) => s + v, 0) / nonZeroVols.length
+      : 0;
+    const stdVol = nonZeroVols.length
+      ? Math.sqrt(
+          nonZeroVols.reduce((s, v) => s + (v - meanVol) ** 2, 0) / nonZeroVols.length,
+        )
+      : 0;
+    const floorThreshold = isIntradaySeries ? 0.12 : 0.85;
+    const spikeThreshold = Math.max(floorThreshold, meanVol + stdVol * 0.85);
+
+    const withPrev = rawPts.map((pt, idx) => {
+      const evs = bucketByIdx.get(idx);
+      const volPct = Number(vols[idx].toFixed(3));
+      const isSpike = idx > 0 && volPct >= spikeThreshold;
+      return {
+        ...pt,
+        prevPrice: idx > 0 ? rawPts[idx - 1].price : undefined,
+        newsEvents: evs,
+        volatilityPct: volPct,
+        isVolatilitySpike: isSpike,
+        newsScatterY: evs && evs.length > 0 ? pt.price : null,
+      };
+    });
 
     return { chartSeries: withPrev, fallbackNotice: notice };
-  }, [data, mode, interval, histPoints, histDays, cashMap]);
+  }, [
+    data,
+    mode,
+    interval,
+    histPoints,
+    histDays,
+    cashMap,
+    newsEvents,
+    sentimentFilter,
+    showNewsRipples,
+    showScatterOverlay,
+  ]);
+
+  const volatilityStats = useMemo(() => {
+    let totalSpikes = 0;
+    let newsAlignedSpikes = 0;
+    for (const pt of chartSeries) {
+      if (pt.isVolatilitySpike) {
+        totalSpikes++;
+        if (pt.newsEvents && pt.newsEvents.length > 0) {
+          newsAlignedSpikes++;
+        }
+      }
+    }
+    return { totalSpikes, newsAlignedSpikes };
+  }, [chartSeries]);
+
+  const focusedNewsPoint = useMemo(() => {
+    if (!selectedNewsId) return null;
+    return (
+      chartSeries.find((pt) => pt.newsEvents?.some((ev) => ev.id === selectedNewsId)) || null
+    );
+  }, [chartSeries, selectedNewsId]);
+
+  const handleSelectNewsEvent = useCallback(
+    (ev: CorrelatedNewsEvent) => {
+      setSelectedNewsId((prev) => (prev === ev.id ? null : ev.id));
+      if (!showNewsRipples) setShowNewsRipples(true);
+      // If event is older than 1 day and user is on narrow intraday view, switch to historical context
+      if (mode === 'realtime' && (interval === '1H' || interval === '24H')) {
+        const ageDays = (Date.now() - ev.tsMs) / 86400_000;
+        if (ageDays > 1.2) {
+          setMode('historical');
+          setHistDays(ageDays > 30 ? 90 : 30);
+        }
+      }
+      triggerRippleBurst();
+    },
+    [mode, interval, showNewsRipples, triggerRippleBurst],
+  );
 
   const historicalStats = useMemo(() => {
     if (mode !== 'historical' || chartSeries.length === 0) return null;
@@ -885,6 +1139,27 @@ export const MetalChartsAluminiumChart: React.FC = () => {
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             <input
               type="checkbox"
+              checked={showNewsRipples}
+              onChange={(e) => {
+                setShowNewsRipples(e.target.checked);
+                if (e.target.checked) triggerRippleBurst();
+              }}
+            />
+            موج اخبار
+          </label>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <input
+              type="checkbox"
+              checked={showScatterOverlay}
+              onChange={(e) => setShowScatterOverlay(e.target.checked)}
+            />
+            Scatter نوسان/خبر
+          </label>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <input
+              type="checkbox"
               checked={autoPoll}
               onChange={(e) => setAutoPoll(e.target.checked)}
             />
@@ -907,6 +1182,7 @@ export const MetalChartsAluminiumChart: React.FC = () => {
             onClick={() => {
               setNextPollIn(pollSec);
               void loadData(true);
+              void loadNewsEvents(true, activeNewsDays);
               if (mode === 'historical') {
                 void fetchPastMonthHistory(histDays);
               }
@@ -1123,7 +1399,7 @@ export const MetalChartsAluminiumChart: React.FC = () => {
 
           <div dir="ltr" style={{ width: '100%', height: 300, padding: '10px 10px 4px 4px' }}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartSeries} margin={{ top: 10, right: 24, bottom: 4, left: 10 }}>
+              <ComposedChart data={chartSeries} margin={{ top: 10, right: 24, bottom: 4, left: 10 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} vertical={false} />
                 <XAxis
                   dataKey="label"
@@ -1211,14 +1487,121 @@ export const MetalChartsAluminiumChart: React.FC = () => {
                     connectNulls
                   />
                 )}
+                {showNewsRipples && focusedNewsPoint && (
+                  <ReferenceLine
+                    x={focusedNewsPoint.label}
+                    stroke={colors.amb}
+                    strokeWidth={1.5}
+                    strokeDasharray="3 3"
+                    strokeOpacity={0.85}
+                  />
+                )}
                 <Line
                   type="monotone"
                   dataKey="price"
                   name={mode === 'historical' ? 'LME 3M' : 'ALI Price'}
                   stroke={lineColor}
                   strokeWidth={2.4}
-                  dot={{ r: chartSeries.length > 40 ? 0 : 3.5, fill: lineColor, strokeWidth: 0 }}
-                  activeDot={{ r: 5 }}
+                  dot={(dotProps: {
+                    cx?: number;
+                    cy?: number;
+                    index?: number;
+                    payload?: TooltipChartPoint;
+                  }) => {
+                    const { cx, cy, index, payload } = dotProps;
+                    if (typeof cx !== 'number' || typeof cy !== 'number' || !payload) {
+                      return <g key={`empty-${index ?? 0}`} />;
+                    }
+                    const evs = showNewsRipples ? payload.newsEvents : undefined;
+                    const hasNews = Boolean(evs && evs.length > 0);
+
+                    if (!hasNews) {
+                      const baseR = chartSeries.length > 40 ? 0 : 3.2;
+                      return (
+                        <circle
+                          key={`dot-${payload.key}`}
+                          cx={cx}
+                          cy={cy}
+                          r={baseR}
+                          fill={lineColor}
+                          className="mc-dot-core"
+                        />
+                      );
+                    }
+
+                    const bullCount = evs!.filter((e) => e.sentiment === 'bull').length;
+                    const bearCount = evs!.filter((e) => e.sentiment === 'bear').length;
+                    const rippleColor =
+                      bullCount > bearCount
+                        ? colors.up
+                        : bearCount > bullCount
+                          ? colors.dn
+                          : colors.bid;
+                    const isFocused = Boolean(
+                      selectedNewsId && evs!.some((e) => e.id === selectedNewsId),
+                    );
+                    const hasFresh = evs!.some((e) => freshEventIds.has(e.id));
+                    const isHighImpact = evs!.some((e) => e.impact === 'high');
+                    const showBurst =
+                      isFocused ||
+                      hasFresh ||
+                      (burstActive && (isHighImpact || index === chartSeries.length - 1));
+
+                    return (
+                      <g
+                        key={`news-dot-${payload.key}`}
+                        className="mc-dot-news"
+                        onClick={() => handleSelectNewsEvent(evs![0])}
+                      >
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={isFocused ? 7.5 : isHighImpact ? 6.2 : 5.2}
+                          fill="none"
+                          stroke={rippleColor}
+                          className="mc-ripple-ring"
+                        />
+                        {showBurst && (
+                          <g key={`burst-${payload.key}-${rippleBurstSeq}`}>
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={5.5}
+                              fill="none"
+                              stroke={rippleColor}
+                              className="mc-ripple-burst mc-ripple-burst-d1"
+                            />
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={5.5}
+                              fill="none"
+                              stroke={rippleColor}
+                              className="mc-ripple-burst mc-ripple-burst-d2"
+                            />
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={5.5}
+                              fill="none"
+                              stroke={rippleColor}
+                              className="mc-ripple-burst mc-ripple-burst-d3"
+                            />
+                          </g>
+                        )}
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={isFocused ? 6.2 : isHighImpact ? 5.1 : 4.4}
+                          fill={rippleColor}
+                          stroke={colors.surface}
+                          strokeWidth={1.8}
+                          className="mc-dot-core"
+                        />
+                      </g>
+                    );
+                  }}
+                  activeDot={{ r: 6, strokeWidth: 2, stroke: colors.surface }}
                   isAnimationActive={false}
                 />
                 {mode === 'historical' && showCashLine && historicalStats?.hasCash && (
@@ -1247,14 +1630,135 @@ export const MetalChartsAluminiumChart: React.FC = () => {
                     connectNulls
                   />
                 )}
-              </LineChart>
+                {showScatterOverlay && (
+                  <Scatter
+                    dataKey="newsScatterY"
+                    name="News Volatility Markers"
+                    isAnimationActive={false}
+                    shape={(sProps: unknown) => {
+                      const p = sProps as {
+                        cx?: number;
+                        cy?: number;
+                        payload?: TooltipChartPoint;
+                      };
+                      const cx = p.cx;
+                      const cy = p.cy;
+                      const pt = p.payload;
+                      if (
+                        typeof cx !== 'number' ||
+                        typeof cy !== 'number' ||
+                        !pt ||
+                        !pt.newsEvents ||
+                        pt.newsEvents.length === 0
+                      ) {
+                        return <g />;
+                      }
+                      const evs = pt.newsEvents;
+                      const avgScore =
+                        evs.reduce(
+                          (acc, e) =>
+                            acc +
+                            (typeof e.sentimentScore === 'number'
+                              ? e.sentimentScore
+                              : e.sentiment === 'bull'
+                                ? 0.4
+                                : e.sentiment === 'bear'
+                                  ? -0.4
+                                  : 0),
+                          0,
+                        ) / evs.length;
+                      const fill =
+                        avgScore >= 0.14
+                          ? colors.up
+                          : avgScore <= -0.14
+                            ? colors.dn
+                            : colors.bid;
+                      const vol = pt.volatilityPct ?? 0;
+                      const isSpike = Boolean(pt.isVolatilitySpike);
+                      const isFocused = Boolean(
+                        selectedNewsId && evs.some((e) => e.id === selectedNewsId),
+                      );
+                      // Diamond radius scales with price volatility spike & event cluster count
+                      const size = Math.min(
+                        13,
+                        Math.max(5.5, 5.5 + vol * 2.1 + Math.min(evs.length, 4) * 0.75 + (isSpike ? 1.8 : 0)),
+                      );
+                      const pts = `${cx},${cy - size} ${cx + size},${cy} ${cx},${cy + size} ${cx - size},${cy}`;
+
+                      return (
+                        <g
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => handleSelectNewsEvent(evs[0])}
+                        >
+                          {isSpike && (
+                            <circle
+                              cx={cx}
+                              cy={cy}
+                              r={size + 5.5}
+                              fill="none"
+                              stroke={colors.amb}
+                              strokeWidth={1.6}
+                              strokeDasharray="3 2"
+                              opacity={0.9}
+                            />
+                          )}
+                          <polygon
+                            points={pts}
+                            fill={fill}
+                            fillOpacity={isSpike || isFocused ? 0.96 : 0.78}
+                            stroke={isSpike ? colors.amb : colors.surface}
+                            strokeWidth={isSpike || isFocused ? 2 : 1.4}
+                            className="mc-dot-core"
+                          />
+                          {evs.length > 1 && (
+                            <text
+                              x={cx}
+                              y={cy - size - 3}
+                              textAnchor="middle"
+                              fontSize="8.5"
+                              fontWeight="700"
+                              fontFamily="var(--mono)"
+                              fill={isSpike ? colors.amb : colors.muted}
+                              pointerEvents="none"
+                            >
+                              {evs.length}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    }}
+                  />
+                )}
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
+          {newsEvents.length > 0 && (
+            <SentimentGaugeChart
+              events={newsEvents}
+              volatilitySpikeHits={volatilityStats.newsAlignedSpikes}
+              totalVolatilitySpikes={volatilityStats.totalSpikes}
+              colors={colors}
+            />
+          )}
+          {showNewsRipples && (
+            <NewsEventsStrip
+              events={newsEvents}
+              meta={newsMeta}
+              summary={newsSummary}
+              sentimentFilter={sentimentFilter}
+              onSentimentFilterChange={setSentimentFilter}
+              selectedEventId={selectedNewsId}
+              freshEventIds={freshEventIds}
+              onSelectEvent={handleSelectNewsEvent}
+              onReplayRipples={triggerRippleBurst}
+              colors={colors}
+            />
+          )}
           <div className="t-note">
             {fallbackNotice ? `${fallbackNotice} ` : ''}
             {mode === 'historical'
-              ? `در نمای تاریخی، داده‌های تسویهٔ روزانهٔ LME (منبع Westmetall) از ${histDays} روز گذشته همراه با خط میانگین دوره و قیمت لحظه‌ای MetalCharts نمایش داده می‌شود.`
-              : 'دادهٔ زنده هر ۶۰ ثانیه به‌صورت خودکار (بدون نیاز به بارگذاری مجدد صفحه) از MetalCharts API (`/v1/prices` · نماد `ALI`) دریافت و در نمودار به‌روز می‌شود.'}
+              ? `در نمای تاریخی، داده‌های تسویهٔ روزانهٔ LME (منبع Westmetall) از ${histDays} روز گذشته همراه با خط میانگین دوره، قیمت لحظه‌ای MetalCharts و حلقه‌های موج اخبار مالی نمایش داده می‌شود.`
+              : 'دادهٔ قیمت و اخبار مالی هر ۶۰ ثانیه به‌صورت خودکار (بدون نیاز به بارگذاری مجدد صفحه) دریافت شده و با ورود خبر جدید، موج حلقه‌ای روی نقطهٔ متناظر نمودار پخش می‌شود.'}
           </div>
         </>
       )}

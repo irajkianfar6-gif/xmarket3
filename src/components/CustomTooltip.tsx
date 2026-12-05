@@ -1,5 +1,23 @@
 import React from 'react';
 
+export interface CorrelatedNewsEvent {
+  id: string;
+  title: string;
+  src: string;
+  url: string;
+  publishedAt: string;
+  date: string;
+  tsMs: number;
+  sentiment: 'bull' | 'bear' | 'neutral';
+  sentimentScore?: number;
+  sentimentIndex?: number;
+  matchedTerms?: string[];
+  impact: 'high' | 'medium' | 'low';
+  category: string;
+  priceOnDate: number | null;
+  priceDeltaPct: number | null;
+}
+
 export interface TooltipChartPoint {
   key: string;
   label: string;
@@ -11,6 +29,10 @@ export interface TooltipChartPoint {
   ask?: number;
   cashPrice?: number;
   source: string;
+  newsEvents?: CorrelatedNewsEvent[];
+  volatilityPct?: number;
+  isVolatilitySpike?: boolean;
+  newsScatterY?: number | null;
 }
 
 export interface TooltipThemeColors {
@@ -20,6 +42,7 @@ export interface TooltipThemeColors {
   muted: string;
   up: string;
   dn: string;
+  amb?: string;
   bid: string;
   ask: string;
 }
@@ -55,6 +78,7 @@ export const CustomTooltip: React.FC<CustomTooltipProps> = ({
   const hasSpread = typeof pt.bid === 'number' && typeof pt.ask === 'number';
   const spread = hasSpread ? (pt.ask as number) - (pt.bid as number) : null;
   const hasCash = typeof pt.cashPrice === 'number' && Number.isFinite(pt.cashPrice);
+  const newsEvents = pt.newsEvents && pt.newsEvents.length > 0 ? pt.newsEvents : null;
 
   return (
     <div
@@ -69,6 +93,7 @@ export const CustomTooltip: React.FC<CustomTooltipProps> = ({
         fontVariantNumeric: 'tabular-nums',
         boxShadow: '0 6px 16px rgba(0,0,0,0.22)',
         minWidth: 215,
+        maxWidth: 340,
         pointerEvents: 'none',
       }}
     >
@@ -125,6 +150,29 @@ export const CustomTooltip: React.FC<CustomTooltipProps> = ({
         </div>
       )}
 
+      {typeof pt.volatilityPct === 'number' && Number.isFinite(pt.volatilityPct) && pt.volatilityPct > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: 10.5,
+            marginTop: 3,
+          }}
+        >
+          <span style={{ color: colors.muted }}>Volatility |Δ%|</span>
+          <span
+            style={{
+              fontWeight: pt.isVolatilitySpike ? 700 : 500,
+              color: pt.isVolatilitySpike ? (colors.amb || colors.dn) : colors.text,
+            }}
+          >
+            {pt.volatilityPct.toFixed(2)}%
+            {pt.isVolatilitySpike ? ' · SPIKE' : ''}
+          </span>
+        </div>
+      )}
+
       {hasSpread && (
         <div
           style={{
@@ -149,6 +197,90 @@ export const CustomTooltip: React.FC<CustomTooltipProps> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', color: colors.muted }}>
               <span>Spread</span>
               <span>${fmtExactPrice(spread, 2)}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {newsEvents && (
+        <div
+          style={{
+            marginTop: 6,
+            paddingTop: 5,
+            borderTop: `1px solid ${colors.border}`,
+            fontFamily: 'Vazirmatn, system-ui, sans-serif',
+            fontSize: 11,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: colors.muted, fontSize: 10, fontWeight: 700, letterSpacing: '0.02em' }}>
+            <span>NEWS MARKERS ({newsEvents.length})</span>
+            {pt.isVolatilitySpike && (
+              <span style={{ color: colors.amb || colors.dn }}>VOLATILITY CORRELATED</span>
+            )}
+          </div>
+          {newsEvents.slice(0, 3).map((ev) => {
+            const dotColor =
+              ev.sentiment === 'bull'
+                ? colors.up
+                : ev.sentiment === 'bear'
+                  ? colors.dn
+                  : colors.bid;
+            const shortTitle =
+              ev.title.length > 84 ? `${ev.title.slice(0, 83)}…` : ev.title;
+            const scoreIdx =
+              typeof ev.sentimentIndex === 'number'
+                ? ev.sentimentIndex
+                : typeof ev.sentimentScore === 'number'
+                  ? Math.round(ev.sentimentScore * 100)
+                  : null;
+            return (
+              <div
+                key={ev.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 6,
+                  lineHeight: 1.35,
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: dotColor,
+                    marginTop: 4,
+                    flexShrink: 0,
+                  }}
+                />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ color: colors.text, fontWeight: 600, wordBreak: 'break-word' }}>
+                    {shortTitle}
+                  </div>
+                  <div style={{ color: colors.muted, fontSize: 9.5, fontFamily: 'var(--mono)' }}>
+                    {ev.src} ·{' '}
+                    <span style={{ color: dotColor, fontWeight: 700 }}>
+                      {ev.sentiment === 'bull' ? 'Bullish' : ev.sentiment === 'bear' ? 'Bearish' : 'Neutral'}
+                      {scoreIdx !== null ? ` (${scoreIdx > 0 ? '+' : ''}${scoreIdx})` : ''}
+                    </span>
+                    {ev.impact === 'high' ? ' · HIGH' : ''}
+                  </div>
+                  {ev.matchedTerms && ev.matchedTerms.length > 0 && (
+                    <div style={{ color: colors.muted, fontSize: 9, opacity: 0.85 }}>
+                      signals: {ev.matchedTerms.slice(0, 4).join(', ')}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {newsEvents.length > 3 && (
+            <div style={{ color: colors.muted, fontSize: 9.5 }}>
+              +{newsEvents.length - 3} more headline(s) on this marker
             </div>
           )}
         </div>
